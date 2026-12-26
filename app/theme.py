@@ -114,12 +114,35 @@ DARK = Tokens(
 )
 
 THEMES = {"light": LIGHT, "dark": DARK}
+
+
+@dataclass(frozen=True)
+class Wood:
+    """Barvy kresby herního módu Špalek (dřevo a sekera)."""
+    bark: str     # kůra, špalek, obrys
+    body: str     # bok polena
+    face: str     # řez
+    ring: str     # letokruh
+    steel: str    # ostří sekery
+    edge: str     # obrys ostří
+
+
+WOOD = {
+    "light": Wood(bark="#5b3a22", body="#a8743a", face="#f0ddb4", ring="#a8743a",
+                  steel=BASE0, edge=BASE01),
+    "dark": Wood(bark="#8a5d3b", body="#a8743a", face="#f0ddb4", ring="#a8743a",
+                 steel=BASE1, edge=BASE00),
+}
 _style_set = False
 _current = LIGHT
 
 
 def current() -> Tokens:
     return _current
+
+
+def wood() -> Wood:
+    return WOOD[_current.name]
 
 
 def is_dark() -> bool:
@@ -329,6 +352,9 @@ QSplitter::handle:vertical {{ height: 1px; }}
 QFrame#headerBar {{ background: {t.canvas}; border-bottom: 1px solid {t.line}; }}
 QFrame#sidePanel {{ background: {t.panel}; }}
 QFrame#chipBar {{ background: {t.canvas}; border-bottom: 1px solid {t.line}; }}
+QFrame#gamePanel {{ background: {t.paper}; border-bottom: 1px solid {t.line}; }}
+QFrame#gamePanel QToolButton[link="true"] {{ color: {t.priority_fg[2]}; font-weight: 600; padding: 1px 6px; }}
+QLabel#gameStock {{ color: {t.text}; font-weight: 600; }}
 QFrame#segment {{ background: {t.panel}; border: 1px solid {t.border}; border-radius: 8px; }}
 QToolButton#segmentBtn {{ border: 0; border-radius: 6px; padding: 3px 10px; font-weight: 600; color: {t.text2}; background: transparent; }}
 QToolButton#segmentBtn:hover {{ color: {t.text}; }}

@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import icons, search, theme
+from . import game, icons, search, theme
 from .constants import SNOOZE_MAX_DAYS
 from .maildialog import MailSettingsForm
 from .shortcutdialog import ShortcutEditor
@@ -59,6 +59,7 @@ SECTIONS = (
     ("workspace", "Prostor", "folder"),
     ("snooze", "Odklad", "clock"),
     ("mail", "E-mail", "mail"),
+    ("game", "Hra", "axe"),
     ("shortcuts", "Zkratky", "keyboard"),
     ("other", "Ostatní", "sliders"),
 )
@@ -76,7 +77,7 @@ def _plain(text: str) -> str:
 
 
 class SettingsDialog(QDialog):
-    """Nastavení: vzhled, prostor, odklad, e-mail, zkratky, ostatní."""
+    """Nastavení: vzhled, prostor, odklad, e-mail, hra, zkratky, ostatní."""
 
     def __init__(self, win, section: str | None = None, parent=None):
         super().__init__(parent or win)
@@ -129,6 +130,7 @@ class SettingsDialog(QDialog):
         self._build_workspace()
         self._build_snooze()
         self._build_mail()
+        self._build_game()
         self._build_shortcuts()
         self._build_other()
 
@@ -397,6 +399,28 @@ class SettingsDialog(QDialog):
         })
         self._entries.append(("mail", "otestovat připojení test", [self.mail_form.test_btn]))
 
+    def _build_game(self) -> None:
+        store = getattr(self.win, "game_store", None)
+        body = QWidget()
+        form = QFormLayout(body)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.game_check = QCheckBox("Špalek: jeden úkol, malé kroky, nic rozdělaného")
+        self.game_check.setChecked(bool(store is not None and store.state.on))
+        self.game_check.setEnabled(store is not None)
+        form.addRow("Herní mód:", self.game_check)
+        rules = QLabel("<ol style='margin-left:-20px'>"
+                       + "".join(f"<li style='margin-bottom:6px'>{r}</li>" for r in game.RULES) + "</ol>")
+        rules.setTextFormat(Qt.TextFormat.RichText)
+        rules.setWordWrap(True)
+        form.addRow("Pravidla:", rules)
+        self._add_page("game", "Herní mód",
+                       "Platí pro celý prostor, tedy i na telefonu. Kroky jsou obyčejné podúkoly, "
+                       "po vypnutí zůstanou, jak jsou, a zásoba polínek počká.", body)
+        self._index_form("game", form, {
+            "Herní mód:": "hra gamifikace špalek polínka zapnout vypnout",
+        })
+
     def _build_shortcuts(self) -> None:
         self.shortcut_editor = ShortcutEditor(self.win.shortcuts)
         self._add_page("shortcuts", "Klávesové zkratky",
@@ -556,6 +580,7 @@ class SettingsDialog(QDialog):
             "compact_cards": self.compact_check.isChecked(),
             "snooze": self.snooze_parts(),
             "mail": self.mail_form.values(),
+            "game": self.game_check.isChecked(),
             "workspace": self._workspace_path,
             "clear_palette_recent": self.clear_recent_check.isChecked(),
             "reset_geometry": self.reset_geometry_check.isChecked(),
