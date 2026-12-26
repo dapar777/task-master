@@ -45,6 +45,10 @@ COMMAND_DEFS: dict[str, tuple[str, str, str, str]] = {
                             "Ctrl+Shift+B", "window"),
     "task.make_sequence": ("Vytvořit sekvenci z označených", "Úkoly",
                            "Ctrl+Shift+R", "window"),
+    # Herní mód Špalek (app/game.py); v menu jen se zapnutou hrou
+    "game.put": ("Dát na špalek", "Úkoly", "Ctrl+Shift+K", "window"),
+    "game.split": ("Rozštípnout krok na špalku", "Úkoly", "", "window"),
+    "game.back": ("Vrátit ze špalku nedokončený", "Úkoly", "", "window"),
     # Stavy – fungují ve všech zobrazeních (v Bez rušení není combobox detailu).
     # Bez výchozí zkratky, ať nekolidují; jdou přiřadit v Nastavení zkratek.
     "task.status_todo": ("Stav: Ke zpracování", "Úkoly", "", "window"),
@@ -63,6 +67,7 @@ COMMAND_DEFS: dict[str, tuple[str, str, str, str]] = {
     "view.cards": ("Zobrazení: bez rušení (karty)", "Zobrazení", "Ctrl+Shift+D", "window"),
     "view.compact_cards": ("Úsporné karty (nižší mimo Probíhá/Ke zpracování)", "Zobrazení", "Ctrl+Shift+E", "window"),
     "view.dark_theme": ("Tmavé téma", "Zobrazení", "", "window"),
+    "game.toggle": ("Herní mód Špalek", "Zobrazení", "", "window"),
     "view.zoom_in": ("Přiblížit (zvětšit UI)", "Zobrazení", "Ctrl++", "window"),
     "view.zoom_out": ("Oddálit (zmenšit UI)", "Zobrazení", "Ctrl+-", "window"),
     "view.zoom_reset": ("Původní velikost (100 %)", "Zobrazení", "Ctrl+0", "window"),

@@ -107,7 +107,7 @@ konfigurace + `QMessageBox.critical`), jinak by pád pod `pythonw` zmizel beze s
 `_set_workspace(..., remember=False)`, aby uložená cesta zůstala. `tests/test_startup.py`.
 
 **Nastavení** – jedno okno `app/settingsdialog.py` (`SettingsDialog`; sekce Vzhled,
-Prostor, Odklad, E-mail, Zkratky, Ostatní). Dialog **nic neaplikuje sám**, jen vrátí
+Prostor, Odklad, E-mail, Hra, Zkratky, Ostatní). Dialog **nic neaplikuje sám**, jen vrátí
 `values()`; promítá je `MainWindow._apply_settings` přes existující akce
 (`view.dark_theme`, `view.compact_cards`, `_apply_zoom`, `_set_snooze_default`,
 `mail_settings.save` + `_apply_mail_timer`), aby menu, hlavička, QSettings i časovače
@@ -154,6 +154,14 @@ paleta), absolutní cesty a URI nechává. HTML těla převádí `app/htmlmd.py`
 tučné). Heslo je ve Správci pověření (pywin32 `win32cred`, fallback QSettings);
 testy používají `MailSettings.load/save(..., secure=False)` a místo sítě
 monkeypatchují `mailimport.fetch_unseen` (vzor `tests/test_mail_import.py`).
+
+**Herní mód Špalek** – `app/game.py` je čistá logika bez Qt a **musí se chovat stejně jako
+`data/Game.kt`** na Androidu (tytéž scénáře testují `tests/test_game.py` a `GameTest.kt`).
+Stav je v `_game.yaml` v kořeni prostoru, ne v `_state.yaml`: Android svou kopii `_state.yaml`
+na Disk jen posílá, hru by přepisoval starým obsahem. Dokončení a undo se poznají ze stromu
+(`settle_tree` v `_populate`), nikdy je nehlas z místa, kde se stav mění. `seen_done` brání
+tomu, aby neúplně načtený strom (synchronizace) vypadal jako vrácený úkol. Kreslí
+`app/gamepanel.py` z `GameView`; barvy dřeva jsou `theme.wood()`.
 
 **Ikona a hlavní panel** – ikona je ze sady Terakota (`assets/icons/task-master-{light,dark}.ico`,
 `app/appicon.py`). Python z Microsoft Store je MSIX balíček a Windows v hlavním panelu ukazuje

@@ -65,7 +65,8 @@ Desktopový **hierarchický task manager** pro Windows (Python + PySide6) s **WY
 - 📅 **Dnešní počty na spodní liště** – průběžně zobrazuje počet **dnes vytvořených** (`+N`) a **dnes dokončených** (`✓N`) úkolů.
 - 💾 **Perzistence stavu** – aktivní úkol, filtr a zobrazení se ukládají do `workspace/_state.yaml` a obnoví po startu.
 - ⌨️ **Plně ovladatelné klávesnicí** s **konfigurovatelnými zkratkami**.
-- ⚙️ **Jedno okno Nastavení** (`Ctrl+,`, menu *Nastavení*) se sekcemi *Vzhled, Prostor, Odklad, E-mail, Zkratky, Ostatní* a **hledáním** (`Ctrl+F`) napříč všemi volbami; téma, zoom, výchozí odklad i interval kontroly e-mailu jdou přepínat i **z příkazové palety** (kategorie *Nastavení*).
+- 🪓 **Herní mód Špalek** (menu *Zobrazení*, *Nastavení → Hra*, **defaultně vypnuto**) – jeden úkol, malé kroky, nic rozdělaného. Viz [Herní mód Špalek](#herní-mód-špalek).
+- ⚙️ **Jedno okno Nastavení** (`Ctrl+,`, menu *Nastavení*) se sekcemi *Vzhled, Prostor, Odklad, E-mail, Hra, Zkratky, Ostatní* a **hledáním** (`Ctrl+F`) napříč všemi volbami; téma, zoom, výchozí odklad i interval kontroly e-mailu jdou přepínat i **z příkazové palety** (kategorie *Nastavení*).
 
 ## Vzhled
 
@@ -100,6 +101,7 @@ v [`app/theme.py`](app/theme.py); ikony jsou kreslené (`app/icons.py`), ne emoj
 ```
 workspace/
 ├── _state.yaml             # uložený stav UI (aktivní úkol, filtr, zobrazení)
+├── _game.yaml              # herní mód Špalek (jen když se někdy zapnul)
 └── task1/
     ├── task1.md            # tělo úkolu (markdown)
     ├── task1.yaml          # metadata (klíče s podtržítkem)
@@ -223,6 +225,7 @@ písmeno), ve stromu se pohybuješ šipkami, `Enter` skočí z úkolu do editoru
 | `Ctrl+Z` | Vrátit zpět (undo) | fokus na stromu / kartách |
 | `Ctrl+Enter` | Přepnout hotovo | fokus na stromu / kartách |
 | `Ctrl+Shift+B` | Zablokovat sourozence (i s podúkoly) | kdekoli |
+| `Ctrl+Shift+K` | Dát vybraný úkol na špalek (jen se zapnutým herním módem) | kdekoli |
 | `Ctrl+S` / `F5` | Uložit / obnovit | kdekoli |
 | `Ctrl+O` | Otevřít prostor | kdekoli |
 | `Ctrl+Shift+M` | Načíst úkoly z e-mailu (sekce `_INBOX`) | kdekoli |
@@ -263,6 +266,7 @@ Menu **Nastavení → Nastavení…** (`Ctrl+,`) otevře **jedno okno** se sekce
 | **Prostor** | cesta k pracovnímu prostoru (*Změnit…*, *Otevřít v Průzkumníku*) |
 | **Odklad** | výchozí interval, který předvyplní dialog *Čekat do…* |
 | **E-mail** | IMAP schránka, složka, interval automatické kontroly, *Otestovat připojení* (viz [Úkoly z e-mailu](#úkoly-z-e-mailu)) |
+| **Hra** | zapnutí herního módu Špalek a jeho pravidla |
 | **Zkratky** | klávesové zkratky všech příkazů (viz níže) |
 | **Ostatní** | údržba (vymazat *naposledy použité* v paletě, zapomenout polohu okna) a přehled, kde se co ukládá |
 
@@ -326,6 +330,40 @@ kontrola proběhne i hned po startu aplikace. Tlačítko
 ukládá do **Správce pověření Windows** (položka `TaskMaster/mail`), ostatní
 do nastavení aplikace. Ve schránce na Seznamu musí být IMAP povolený
 (Nastavení → Přístup z jiných aplikací).
+
+## Herní mód Špalek
+
+Nutí dokončovat rozdělané a dělit velké úkoly na kroky, které se dají dodělat. Zapíná se
+v menu *Zobrazení*, v *Nastavení → Hra* nebo z palety; platí pro celý prostor, tedy i pro
+Android. Panel pod hlavičkou je stejný ve všech zobrazeních.
+
+1. **Na špalku je vždy jen jeden úkol.** Další tam jde až po dokončení. Vrátit ho
+   nedokončený stojí jedno polínko.
+2. **Velké se nejdřív naštípe.** Co nejde stihnout do 15 minut nebo leží déle než dva týdny,
+   to se před položením rozdělí na 2 až 5 kroků – obyčejných podúkolů, které po vypnutí hry
+   zůstanou (a `Ctrl+Z` je smaže). Krok, který se ukáže moc velký, jde *Rozštípnout* dál.
+   Úkol s víc než 5 nedokončenými kroky na špalek nejde, vybere se některý z podúkolů.
+3. **Polínka se počítají až za celý úkol.** Hotový krok leží u hranice čárkovaně; s posledním
+   krokem se dokončí celý úkol a započítají se všechny (nerozdělený úkol dá jedno). Jedno
+   polínko denně shoří, zásoba tedy říká, na kolik dní vydrží.
+
+Dokončení se pozná **ze stromu**, takže platí i ze zaškrtávátka, z detailu, z telefonu nebo
+přes MCP; `Ctrl+Z` polínka zase vezme. Úkol hotový mimo špalek se nepočítá. Prázdný špalek
+nabízí nejdéle čekající úkol, na kterém se dá pracovat. Vypnutá hra stojí a nic neshoří.
+
+Pravidla jsou v [`app/game.py`](app/game.py) (bez Qt, stejně jako `data/Game.kt` na
+Androidu), kresba a dialogy v `app/gamepanel.py`. Stav je v kořeni prostoru v `_game.yaml`:
+
+```yaml
+_on: true
+_current: 0f4c…         # _id úkolu na špalku ('' = prázdný)
+_stock: 6               # zásoba polínek platná ke dni _day
+_day: '2026-12-26'
+_credited:              # poslední započítané úkoly (kvůli vrácení)
+- _id: 2b7e…
+  _logs: 4
+  _day: '2026-12-26'
+```
 
 ## Výkon
 
@@ -453,4 +491,5 @@ výběr a pohled**:
 | `test_startup.py` | start: nedostupný uložený prostor -> varování, volba jiného, jinak výchozí místní bez přepsání cesty; `main.excepthook` -> `crash.log` + dialog |
 | `test_webeditor.py` | editor popisu Milkdown (QtWebEngine): načtení bundlu, most QWebChannel, obsah tam a zpět, hlášení změn, zdrojový režim, téma ze `theme.py`, volba enginu a fallback na Qt (bez QtWebEngine se přeskočí) |
 | `test_settings.py` | nastavení: jedno okno se sekcemi, hledání (sekce, zvýraznění, filtr zkratek, `Enter`/`Esc`), aplikace hodnot přes akce (téma, zoom, karty, odklad, e-mail, údržba), přepínání z palety (odklad, interval e-mailu), otevření sekcí z menu, samostatné dialogy |
+| `test_game.py` | herní mód Špalek: zásoba a její ubývání, kdy štípat, dokončení a undo podle stromu, neúplná synchronizace, průchod `MainWindow` (panel, kroky, rozštípnutí, vrácení, téma, zoom, úzké okno, vypnutí) |
 | `test_mail_import.py` | e-mail → úkoly: parsování zpráv (RFC 2047, HTML → markdown, přílohy), sekce `_INBOX` (vznik, opětovné použití, `_Inbox`), přílohy s relativní cestou, duplicity podle `_mail_id`, nastavení, průchod `MainWindow` s falešnou schránkou (vlákna, označení jako přečtené, aktivní úkol, chyba, timer, undo) |
