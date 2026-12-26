@@ -286,7 +286,7 @@ ACTIONS = {
     WHOLE: (("bite", "Ukousnout kousek"), ("done", "Hotovo"), ("skip", "Jiný")),
     BITE: (("done", "Hotovo"), ("bite", "Ještě menší"), ("skip", "Jiný")),
     REST: (("bite", "Ukousnout další"), ("done", "Celý je hotový"), ("skip", "Jiný")),
-    GROUP: (("enter", "Vzít první kousek"), ("bite", "Ukousnout jiný"), ("skip", "Jiný")),
+    GROUP: (("enter", "Vzít první kousek"), ("bite", "Ukousnout"), ("skip", "Jiný")),
 }
 
 NOTHING = "V tomhle zobrazení není co dokončit"
