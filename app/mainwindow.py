@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
             self._view_mode = "tree"
         self._activity_logger: ActivityLogger | None = None
         self.__current_node = None
+        self._current_auto = False   # aktivní úkol vybrala změna filtru, ne uživatel
         # úsporné zobrazení karet (Bez rušení): úkoly mimo Probíhá+Ke zpracování
         # jsou nižší. Defaultně zapnuto.
         self._compact_cards = self.settings.value("compact_cards", True, type=bool)
@@ -148,6 +149,9 @@ class MainWindow(QMainWindow):
     def _current_node(self, node) -> None:
         prev = self.__current_node
         self.__current_node = node
+        if prev is not node:
+            self._current_auto = False
+            self.games.refresh_later()  # karta hry ukazuje vybraný úkol
         if prev is node or self._activity_logger is None:
             return
         # stejný úkol v nové instanci (po load()) = žádná změna; úkoly bez
@@ -174,6 +178,9 @@ class MainWindow(QMainWindow):
 
         self.tree = TaskTreeWidget()
         self.tree.taskSelected.connect(self._on_task_selected)
+        self.tree.itemClicked.connect(lambda *_: self._picked_by_user())
+        self.tree.itemExpanded.connect(lambda _it: self.games.refresh_later())
+        self.tree.itemCollapsed.connect(lambda _it: self.games.refresh_later())
         self.tree.linkDropped.connect(self._on_link_dropped)
         self.tree.reparentRequested.connect(self._on_reparent)
         self.tree.reorderRequested.connect(self._on_reorder)
@@ -1606,6 +1613,27 @@ class MainWindow(QMainWindow):
         """Úsporná (nižší) karta: vše mimo horní skupiny (doběhlé + aktivní)."""
         return MainWindow._group_index(node) > 1
 
+    def _shown_nodes(self) -> list:
+        """Úkoly shora dolů tak, jak jsou právě vidět (strom bez sbalených větví)."""
+        view = self.card_view if self._view_mode == "cards" else self.tree
+        return view.shown_nodes()
+
+    def _picked_by_user(self) -> None:
+        """Klepnutí i na úkol, který už označila změna filtru (výběr se nemění)."""
+        if self._current_auto:
+            self._current_auto = False
+            self.games.refresh_later()
+
+    def _focus_task(self, node) -> None:
+        """Vybere úkol v aktuálním zobrazení; aktivní je vidět i mimo filtr."""
+        self.detail.commit()
+        self._current_node = node
+        self._current_auto = False
+        self._populate()
+        self.detail.load(node)
+        self._select_in_view(node)
+        self._schedule_state_save()
+
     def _on_filter_changed(self) -> None:
         self._populate()
         self._ensure_current_visible()
@@ -1635,6 +1663,7 @@ class MainWindow(QMainWindow):
         visible = [n for n in self.workspace.all_nodes() if match(n)]
         key, desc = self.filter_panel.current_sort()
         self._current_node = sort_nodes(visible, key, desc)[0] if visible else None
+        self._current_auto = True
         self._populate()
         if self._current_node is not None:
             self.detail.load(self._current_node)
@@ -2058,6 +2087,7 @@ class MainWindow(QMainWindow):
         # aktuální úkol a detail (nepřenastavuj výběr, ať se nezruší vícevýběr)
         prev = self._current_node
         self._current_node = node
+        self._picked_by_user()
         self.card_view.setFocus()
         self.detail.load(node)
         self._drop_unpinned(prev, node)
@@ -3069,6 +3099,7 @@ class MainWindow(QMainWindow):
             return
         sel = self._current_node
         sel_path = str(sel.path) if sel else None
+        up_path = str(sel.parent.path) if sel is not None and sel.parent is not None else None
         self.detail.discard()
         self.detail.load(None)
         self._current_node = None
@@ -3082,6 +3113,9 @@ class MainWindow(QMainWindow):
         self._populate()
         if sel_path:
             self._select_path_in_view(sel_path)
+        if self._current_node is None and up_path:
+            # vrácením zmizel právě vybraný úkol (třeba nový podúkol) -> nadřazený
+            self._select_path_in_view(up_path)
         self.status.showMessage("Vráceno zpět", 1500)
 
     def _toggle_done(self) -> None:

@@ -117,6 +117,18 @@ class GameController:
         self.win.undo.push_created([c.task_id for c in out])
         return out
 
+    def chosen(self):
+        """Úkol, který si uživatel vybral (None = žádný, nebo ho vybrala změna filtru)."""
+        return None if self.win._current_auto else self.win._current_node
+
+    def shown(self) -> list:
+        """Úkoly odshora tak, jak jsou vidět v aktuálním zobrazení."""
+        return self.win._shown_nodes()
+
+    def focus(self, node) -> None:
+        """Vybere úkol v zobrazení (a tím i na kartě)."""
+        self.win._focus_task(node)
+
     def finish(self, nodes: list) -> None:
         self.win._apply_status_to(nodes, "done", confirm=False)
 

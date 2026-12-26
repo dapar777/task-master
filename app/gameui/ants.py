@@ -127,9 +127,9 @@ class AntScene(QWidget):
 
 
 class AntsPanel(QFrame):
-    """Jeden úkol, který jde dokončit teď, a tři tlačítka pod ním."""
+    """Úkol, na kterém se právě pracuje, a tři tlačítka pod ním."""
 
-    actionRequested = Signal(str)   # "bite" / "done" / "skip"
+    actionRequested = Signal(str)   # "enter" / "bite" / "done" / "skip"
     nestRequested = Signal()
 
     NARROW_BELOW = 640              # px bez zoomu: užší panel je bez kresby
@@ -196,7 +196,7 @@ class AntsPanel(QFrame):
         self.scene.set_view(view, carry)
         self.small.set_full(view.small)
         self.small.setVisible(bool(view.small))
-        self.title.set_full(view.title or "Všechno je doma, není co dokončit")
+        self.title.set_full(view.title or game.NOTHING)
         self.today.setText(f"Dnes {view.today}")
         self.goal.set_full(game.goal_text(view.total))
         if old is None or old.kind != view.kind or bool(old.task_id) != bool(view.task_id):
@@ -213,7 +213,7 @@ class AntsPanel(QFrame):
             b = PrimaryButton(label, parent=self.buttons_box) if i == 0 else QPushButton(label, self.buttons_box)
             if action == "skip":
                 b.setProperty("quiet", "true")
-                b.setToolTip("Nabídnout jiný úkol")
+                b.setToolTip("Další úkol pod ním v zobrazení")
             b.clicked.connect(lambda _c=False, a=action: self.actionRequested.emit(a))
             self.buttons[action] = b
             self._buttons.addWidget(b)
@@ -483,9 +483,13 @@ class AntsController(GameController):
         panel.nestRequested.connect(self.nest)
         return panel
 
+    def on_card(self):
+        """Úkol na kartě: vybraný, jinak nejvrchnější v zobrazení."""
+        return game.on_card(self.state, self.chosen(), self.shown())
+
     def refresh(self) -> None:
         carry, self._carry = self._carry, False
-        self.panel.set_view(game.build_view(self.state, self.win.workspace, datetime.now()), carry)
+        self.panel.set_view(game.build_view(self.state, self.on_card(), datetime.now()), carry)
 
     def on_event(self, event, startup: bool) -> None:
         self._carry = not startup
@@ -506,14 +510,16 @@ class AntsController(GameController):
 
     def _on_action(self, action: str) -> None:
         if action == "bite":
-            node = game.offered(self.state, self.win.workspace)
+            node = self.on_card()
             if node is not None:
                 self.bite(node.task_id)
         else:
             getattr(self, action)()
 
     def bite(self, task_id: str = "") -> None:
-        """Ukousne kousek z úkolu (bez id z vybraného) a dá ho na kartu."""
+        """Ukousne kousek z úkolu (bez id z vybraného) a vybere ho."""
+        if not task_id and self.win._current_node is None and (first := self.on_card()) is not None:
+            task_id = first.task_id
         node = self.node_or_current(task_id)
         if node is None:
             return
@@ -523,25 +529,38 @@ class AntsController(GameController):
         title = BiteDialog.get(self.win, node.title)
         if not title:
             return
-        child = self.create_subtasks(node, [title])[0]
-        self.save(game.replace(self.state, offer=child.task_id))
-        self.repopulate()
+        self.focus(self.create_subtasks(node, [title])[0])
 
     def done(self) -> None:
         """Dokončí úkol z karty."""
-        node = game.offered(self.state, self.win.workspace)
+        node = self.on_card()
         if node is None:
-            self.say("Není co dokončit", 3000)
+            self.say(game.NOTHING, 3000)
             return
-        # karta mohla nabízet úkol jen proto, že je první v pořadí; ať se po něm
-        # pokračuje u téhož nadřazeného úkolu
-        self.save(game.replace(self.state, offer=node.task_id))
+        if node is not self.win._current_node:
+            self.focus(node)
         self.finish([node])
+        QTimer.singleShot(0, lambda: self._go_on(node))   # až po přestavbě zobrazení
+
+    def _go_on(self, node) -> None:
+        """Po dokončení vybere, co je na řadě; zvýrazněný řádek tak sedí s kartou."""
+        if self.host.active is not self or node.meta.get("_status") != "done":
+            return
+        after = game.on_card(self.state, node, self.shown())
+        if after is not None:
+            self.focus(after)
+
+    def enter(self) -> None:
+        """Vybere první kousek úkolu z karty."""
+        node = self.on_card()
+        if node is not None:
+            self.focus(game.first_piece(node))
 
     def skip(self) -> None:
-        """Nabídne jiný úkol."""
-        self.save(game.skipped(self.state, self.win.workspace))
-        self.refresh()
+        """Vybere další úkol pod ním v zobrazení."""
+        node = game.next_shown(self.on_card(), self.shown())
+        if node is not None:
+            self.focus(node)
 
     def nest(self) -> None:
         NestDialog.show_for(self.win, self.state)

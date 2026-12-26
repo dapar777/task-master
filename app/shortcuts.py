@@ -48,7 +48,7 @@ COMMAND_DEFS: dict[str, tuple[str, str, str, str]] = {
     # Herní režimy (app/games, app/gameui); v menu jen příkazy zapnutého
     "ants.bite": ("Ukousnout kousek úkolu", "Úkoly", "Ctrl+Shift+U", "window"),
     "ants.done": ("Dokončit úkol z karty Mravenců", "Úkoly", "", "window"),
-    "ants.skip": ("Jiný úkol na kartu Mravenců", "Úkoly", "", "window"),
+    "ants.skip": ("Mravenci: další úkol v zobrazení", "Úkoly", "", "window"),
     "ants.nest": ("Mraveniště", "Úkoly", "", "window"),
     "game.put": ("Dát na špalek", "Úkoly", "Ctrl+Shift+K", "window"),
     "game.split": ("Rozštípnout krok na špalku", "Úkoly", "", "window"),

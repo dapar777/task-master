@@ -165,7 +165,10 @@ se zachovávají), ne v `_state.yaml`: Android svou kopii `_state.yaml` na Disk 
 přepisoval starým obsahem. Dokončení a undo se poznají ze stromu (`GameHost.settle` v `_populate`),
 nikdy je nehlas z místa, kde se stav mění. `seen_done` brání tomu, aby neúplně načtený strom
 (synchronizace) vypadal jako vrácený úkol. Dělení úkolu = vždy skutečné podúkoly přes
-`GameController.create_subtasks`. Kresby Mravenců jsou SVG cesty v `gameui/ants_art.py` (tytéž
+`GameController.create_subtasks`. Hra nesmí úkol vybírat sama: pracuje se na tom, který je
+**vybraný** (`GameController.chosen()`), jinak na nejvrchnějším z `shown()` – to, co je právě vidět;
+`MainWindow._current_auto` říká, že aktivní úkol označila jen změna filtru. Panel se po změně
+výběru překreslí sám (`_current_node` → `games.refresh_later()`). Kresby Mravenců jsou SVG cesty v `gameui/ants_art.py` (tytéž
 v `AntsArt.kt`), barvy `theme.soil()` a `theme.wood()`.
 
 **Ikona a hlavní panel** – ikona je ze sady Terakota (`assets/icons/task-master-{light,dark}.ico`,

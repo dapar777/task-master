@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, QTimer
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QMenu, QVBoxLayout, QWidget
 
@@ -38,6 +38,10 @@ class GameHost(QWidget):
         self._mode_acts: dict[str, QAction] = {}
         self._day = date.today()
         self._startup = True
+        self._later = QTimer(self)
+        self._later.setSingleShot(True)
+        self._later.setInterval(0)
+        self._later.timeout.connect(self.refresh)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -128,6 +132,11 @@ class GameHost(QWidget):
             if other._panel is not None:
                 other._panel.setVisible(other is ctl)
         self.setVisible(ctl is not None)
+
+    def refresh_later(self) -> None:
+        """Změnil se vybraný úkol nebo to, co je vidět; víc změn = jedno překreslení."""
+        if self.active is not None:
+            self._later.start()
 
     def tick(self) -> None:
         """Volá se každou sekundu; přes půlnoc se mění „dnes“."""

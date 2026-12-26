@@ -7,6 +7,9 @@ Tři pravidla:
    (obyčejný podúkol) a zbytek počká.
 3. Deset soust je nová komůrka a v ní nález. Nic se neztrácí.
 
+Na kartě je úkol, který je právě vybraný. Když žádný vybraný není, tak ten
+nejvrchnější v aktuálním zobrazení, ve stromu nejvrchnější list (`on_card`).
+
 Sousta se odvozují ze stromu: započítá se každý hotový úkol dokončený od zapnutí
 hry (`since`), který ještě sousto nemá. Když tedy telefon i desktop započítají
 totéž dokončení, nebo jeden přepíše soubor druhému, příští srovnání to dožene.
@@ -49,7 +52,6 @@ class AntsState:
     since: datetime | None = None    # od kdy se dokončení počítají
     total: int = 0                   # sousta celkem (i ta, která už v `crumbs` nejsou)
     crumbs: tuple[Crumb, ...] = ()   # nejnovější první, nejvýš CRUMBS_MAX
-    offer: str = ""                  # _id nabízeného úkolu ("" = ten, co čeká nejdéle)
 
     def today(self, now: datetime) -> int:
         return sum(1 for c in self.crumbs if c.at.date() == now.date())
@@ -69,7 +71,6 @@ def parse_state(data) -> AntsState:
         since=parse_dt(data.get("_since")),
         total=max(as_int(data.get("_total")), len(crumbs)),
         crumbs=tuple(crumbs),
-        offer=str(data.get("_offer") or ""),
     )
 
 
@@ -77,17 +78,16 @@ def dump_state(state: AntsState) -> dict:
     return {
         "_since": state.since.isoformat(timespec="seconds") if state.since else "",
         "_total": state.total,
-        "_offer": state.offer,
         "_crumbs": [{"_id": c.task_id, "_title": c.title, "_at": c.at.isoformat(timespec="seconds")}
                     for c in state.crumbs],
     }
 
 
 # ----------------------------------------------------------------------------
-# Co nabídnout
+# Který úkol je na kartě
 # ----------------------------------------------------------------------------
 def is_section(node) -> bool:
-    """Kořenová sekce (INBOX, TODO, _INBOX…): sama úkol není, nenabízí se."""
+    """Kořenová sekce (INBOX, TODO, _INBOX…): sama úkol není, na kartu nejde."""
     if node.parent is not None:
         return False
     title = node.title.strip()
@@ -100,6 +100,10 @@ def task_above(node):
     return None if p is None or is_section(p) else p
 
 
+def open_children(node) -> list:
+    return [c for c in sorted(node.children, key=lambda n: n.order) if not is_done(c)]
+
+
 def open_leaves(node) -> list:
     """Co se pod úkolem dá dokončit teď, v pořadí stromu.
 
@@ -108,53 +112,91 @@ def open_leaves(node) -> list:
     """
     if is_done(node):
         return []
-    kids = [c for c in sorted(node.children, key=lambda n: n.order) if not is_done(c)]
+    kids = open_children(node)
     if kids:
         return [leaf for c in kids for leaf in open_leaves(c)]
     return [node] if is_workable(node) and not is_section(node) else []
 
 
-def _waits_since(node) -> datetime:
-    """Kousek čeká tak dlouho jako úkol, ze kterého je."""
-    oldest = created_at(node) or datetime.max
+def first_piece(node):
+    """„Vzít první kousek“: první list pod úkolem, i když zrovna čeká."""
+    leaves = open_leaves(node)
+    if leaves:
+        return leaves[0]
+    while open_children(node):
+        node = open_children(node)[0]
+    return node
+
+
+def pool(shown) -> list:
+    """Co jde ze zobrazených úkolů vzít teď, odshora.
+
+    `shown` jsou úkoly tak, jak stojí v aktuálním zobrazení (po filtru, řazení
+    a sbalení větví). Přednost mají listy. Když žádný vidět není (všechno je
+    sbalené nebo podúkoly schoval filtr), vezme se nejvrchnější zobrazený úkol,
+    ze sbalené sekce její první list.
+    """
+    leaves = [n for n in shown if not open_children(n) and open_leaves(n)]
+    if leaves:
+        return leaves
+    closed = [n for n in shown if open_leaves(n)]
+    return [open_leaves(n)[0] if is_section(n) else n
+            for n in closed if not any(n.is_ancestor_of(k) for k in closed)]
+
+
+def following(node):
+    """Kam po dokončení `node`: zůstat u téhož úkolu.
+
+    Vezme se další kousek pod ním a za posledním zase první. Když už žádný
+    nezbývá, je na řadě úkol, ze kterého kousek byl. None = nic takového není.
+    """
     up = task_above(node)
-    while up is not None:
-        oldest = min(oldest, created_at(up) or datetime.max)
-        up = task_above(up)
-    return oldest
-
-
-def candidates(roots) -> list:
-    """Všechno, co jde dokončit teď; nejdéle čekající první."""
-    leaves = [leaf for r in sorted(roots, key=lambda n: n.order) for leaf in open_leaves(r)]
-    return sorted(leaves, key=lambda n: (_waits_since(n), created_at(n) or datetime.max, n.order))
-
-
-def offered(state: AntsState, tree):
-    """Úkol na kartě (None = všechno je hotové nebo čeká)."""
-    node = tree.node_by_id(state.offer) if state.offer else None
-    if node is not None:
-        leaves = open_leaves(node)
+    while up is not None and is_done(up):
+        node, up = up, task_above(up)
+    if up is None:
+        return None
+    kids = sorted(up.children, key=lambda n: n.order)
+    i = next((i for i, k in enumerate(kids) if k is node), -1)
+    for k in kids[i + 1:] + kids[:i + 1]:
+        leaves = open_leaves(k)
         if leaves:
             return leaves[0]
-    return next(iter(candidates(tree.roots)), None)
+    return next(iter(open_leaves(up)), None)
 
 
-def skipped(state: AntsState, tree) -> AntsState:
-    """„Jiný“: další v pořadí, za posledním zase první."""
-    pool = candidates(tree.roots)
-    if not pool:
-        return replace(state, offer="")
-    cur = offered(state, tree)
-    i = next((i for i, n in enumerate(pool) if n is cur), -1)
-    return replace(state, offer=pool[(i + 1) % len(pool)].task_id)
+def on_card(state: AntsState, selected, shown):
+    """Úkol na kartě (None = v tomhle zobrazení není co dokončit).
+
+    Vybraný úkol tam je, ať je jakýkoli. Vybraná sekce znamená první úkol z ní.
+    Po právě dokončeném se zůstává u téhož úkolu; jinak platí nejvrchnější
+    v zobrazení.
+    """
+    if selected is not None:
+        if is_done(selected):
+            just = state.crumbs and state.crumbs[0].task_id == selected.task_id
+            node = following(selected) if just else None
+        elif is_section(selected):
+            inside = [n for n in shown if selected.is_ancestor_of(n)]
+            node = next(iter(pool(inside) or open_leaves(selected)), None)
+        else:
+            node = selected
+        if node is not None:
+            return node
+    return next(iter(pool(shown)), None)
 
 
-def _after(node) -> str:
-    """Co nabídnout po dokončení `node`: zůstat u téhož úkolu, dokud to jde."""
-    up = task_above(node)
-    leaves = open_leaves(up) if up is not None else []
-    return leaves[0].task_id if leaves else ""
+def next_shown(current, shown):
+    """„Jiný“: další pod ním v zobrazení, za posledním zase nejvrchnější."""
+    options = pool(shown)
+    if not options or current is None:
+        return options[0] if options else None
+    for i, n in enumerate(options):
+        if n is current:
+            return options[(i + 1) % len(options)]
+    place = {n.task_id: i for i, n in enumerate(shown)}
+    here = place.get(current.task_id, -1)
+    rest = [n for n in options if not current.is_ancestor_of(n)] or options
+    return next((n for n in rest if place.get(n.task_id, -1) > here), rest[0])
 
 
 # ----------------------------------------------------------------------------
@@ -186,7 +228,7 @@ def settle_tree(state: AntsState, tree, now: datetime,
         elif c.task_id in seen_done:
             seen_done.discard(c.task_id)
             if c.at.date() == now.date():
-                state = replace(state, total=max(0, state.total - 1), offer=c.task_id,
+                state = replace(state, total=max(0, state.total - 1),
                                 crumbs=tuple(x for x in state.crumbs if x is not c))
 
     credited: dict[str, datetime] = {}
@@ -218,7 +260,6 @@ def settle_tree(state: AntsState, tree, now: datetime,
 
     fresh.sort(key=lambda x: x[0])
     before = state.total
-    last = fresh[-1][1]
     # řazení podle času: telefon i desktop tak dojdou ke stejnému pořadí
     crumbs = tuple(sorted((*(Crumb(n.task_id, n.title, at) for at, n in reversed(fresh)), *state.crumbs),
                           key=lambda c: c.at, reverse=True))
@@ -227,28 +268,28 @@ def settle_tree(state: AntsState, tree, now: datetime,
         # zapomenutá sousta se nesmí započítat znovu, proto se posune i začátek
         since = max(since, max(c.at for c in crumbs[CRUMBS_MAX:]) + timedelta(seconds=1))
         crumbs = crumbs[:CRUMBS_MAX]
-    offer = state.offer
-    if not offer or any(n.task_id == offer for _at, n in fresh):
-        offer = _after(last)
     seen_done.update(n.task_id for _at, n in fresh)
     total = before + len(fresh)
     rooms = total // ROOM_SIZE
-    state = replace(state, since=since, total=total, crumbs=crumbs, offer=offer)
+    state = replace(state, since=since, total=total, crumbs=crumbs)
     return state, Carried(len(fresh), rooms - 1 if rooms > before // ROOM_SIZE else None)
 
 
 # ----------------------------------------------------------------------------
 # Co vykreslit
 # ----------------------------------------------------------------------------
-WHOLE, BITE, REST = "whole", "bite", "rest"
+WHOLE, BITE, REST, GROUP = "whole", "bite", "rest", "group"
 
 
-#: tlačítka karty podle druhu nabídky: (akce, popisek); první je hlavní
+#: tlačítka karty podle druhu úkolu: (akce, popisek); první je hlavní
 ACTIONS = {
     WHOLE: (("bite", "Ukousnout kousek"), ("done", "Hotovo"), ("skip", "Jiný")),
     BITE: (("done", "Hotovo"), ("bite", "Ještě menší"), ("skip", "Jiný")),
     REST: (("bite", "Ukousnout další"), ("done", "Celý je hotový"), ("skip", "Jiný")),
+    GROUP: (("enter", "Vzít první kousek"), ("bite", "Ukousnout jiný"), ("skip", "Jiný")),
 }
+
+NOTHING = "V tomhle zobrazení není co dokončit"
 
 
 @dataclass(frozen=True)
@@ -259,7 +300,7 @@ class AntsView:
     task_id: str = ""
     title: str = ""
     small: str = ""       # řádek nad názvem
-    kind: str = WHOLE     # celý úkol / čerstvý kousek / zbytek po posledním kousku
+    kind: str = WHOLE     # celý úkol / čerstvý kousek / zbytek po posledním / má otevřené kousky
     bites: int = 0        # kousnutí do sušenky
 
     @property
@@ -271,21 +312,26 @@ class AntsView:
         return self.total % ROOM_SIZE
 
 
-def build_view(state: AntsState, tree, now: datetime) -> AntsView:
+def build_view(state: AntsState, node, now: datetime) -> AntsView:
+    """Karta s úkolem `node` (viz `on_card`)."""
     today = state.today(now)
-    node = offered(state, tree)
     if node is None:
         return AntsView(state.total, today)
     up = task_above(node)
     created = created_at(node)
-    if node.children:
+    root = node
+    while root.parent is not None:
+        root = root.parent
+    where = f"Kousek z: {up.title}" if up is not None else root.title if root is not node else ""
+    kids = len(open_children(node))
+    if kids:
+        kind = GROUP
+        left = f"{remains(kids)} {plural(kids, 'kousek', 'kousky', 'kousků')}"
+        small = f"{where} · {left[:1].lower()}{left[1:]}" if where else left
+    elif node.children:
         kind, small = REST, "Kousek máš hotový. Co dál?"
     else:
         kind = BITE if up is not None and created is not None and created.date() == now.date() else WHOLE
-        root = node
-        while root.parent is not None:
-            root = root.parent
-        where = f"Kousek z: {up.title}" if up is not None else root.title if root is not node else ""
         age = age_text(node, now)
         small = " · ".join(x for x in (where, age[:1].lower() + age[1:] if where else age) if x)
     cookie = up if up is not None and not node.children else node
