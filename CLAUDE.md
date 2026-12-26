@@ -155,13 +155,18 @@ tučné). Heslo je ve Správci pověření (pywin32 `win32cred`, fallback QSetti
 testy používají `MailSettings.load/save(..., secure=False)` a místo sítě
 monkeypatchují `mailimport.fetch_unseen` (vzor `tests/test_mail_import.py`).
 
-**Herní mód Špalek** – `app/game.py` je čistá logika bez Qt a **musí se chovat stejně jako
-`data/Game.kt`** na Androidu (tytéž scénáře testují `tests/test_game.py` a `GameTest.kt`).
-Stav je v `_game.yaml` v kořeni prostoru, ne v `_state.yaml`: Android svou kopii `_state.yaml`
-na Disk jen posílá, hru by přepisoval starým obsahem. Dokončení a undo se poznají ze stromu
-(`settle_tree` v `_populate`), nikdy je nehlas z místa, kde se stav mění. `seen_done` brání
-tomu, aby neúplně načtený strom (synchronizace) vypadal jako vrácený úkol. Kreslí
-`app/gamepanel.py` z `GameView`; barvy dřeva jsou `theme.wood()`.
+**Hry** – pravidla jsou v `app/games` (čistá logika bez Qt: `base.GameMode`, `ants.py`, `block.py`,
+seznam `MODES`), panely, dialogy a příkazy v `app/gameui` (`GameController`, seznam `CONTROLLERS`).
+`MainWindow` zná jen `self.games` (`GameHost`) – nic konkrétní hry do něj nepatří. Pravidla se
+**musí chovat stejně jako `data/Ants.kt` a `data/Block.kt`** na Androidu (tytéž scénáře testují
+`tests/test_ants.py` + `AntsTest.kt`/`GameYamlTest.kt` a `tests/test_game.py` + `BlockTest.kt`).
+Stav je v `_game.yaml` v kořeni prostoru (`GameStore`; `_mode` + oddíl na režim, neznámé oddíly
+se zachovávají), ne v `_state.yaml`: Android svou kopii `_state.yaml` na Disk jen posílá, hru by
+přepisoval starým obsahem. Dokončení a undo se poznají ze stromu (`GameHost.settle` v `_populate`),
+nikdy je nehlas z místa, kde se stav mění. `seen_done` brání tomu, aby neúplně načtený strom
+(synchronizace) vypadal jako vrácený úkol. Dělení úkolu = vždy skutečné podúkoly přes
+`GameController.create_subtasks`. Kresby Mravenců jsou SVG cesty v `gameui/ants_art.py` (tytéž
+v `AntsArt.kt`), barvy `theme.soil()` a `theme.wood()`.
 
 **Ikona a hlavní panel** – ikona je ze sady Terakota (`assets/icons/task-master-{light,dark}.ico`,
 `app/appicon.py`). Python z Microsoft Store je MSIX balíček a Windows v hlavním panelu ukazuje

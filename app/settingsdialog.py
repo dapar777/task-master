@@ -27,6 +27,7 @@ from PySide6.QtCore import QEvent, QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -46,7 +47,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import game, icons, search, theme
+from . import games, icons, search, theme
 from . import webeditor
 from .constants import SNOOZE_MAX_DAYS
 from .maildialog import MailSettingsForm
@@ -60,7 +61,7 @@ SECTIONS = (
     ("workspace", "Prostor", "folder"),
     ("snooze", "Odklad", "clock"),
     ("mail", "E-mail", "mail"),
-    ("game", "Hra", "axe"),
+    ("game", "Hra", "cookie"),
     ("shortcuts", "Zkratky", "keyboard"),
     ("other", "Ostatní", "sliders"),
 )
@@ -415,26 +416,38 @@ class SettingsDialog(QDialog):
         self._entries.append(("mail", "otestovat připojení test", [self.mail_form.test_btn]))
 
     def _build_game(self) -> None:
-        store = getattr(self.win, "game_store", None)
+        host = self.win.games
         body = QWidget()
         form = QFormLayout(body)
         form.setContentsMargins(0, 0, 0, 0)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.game_check = QCheckBox("Špalek: jeden úkol, malé kroky, nic rozdělaného")
-        self.game_check.setChecked(bool(store is not None and store.state.on))
-        self.game_check.setEnabled(store is not None)
-        form.addRow("Herní mód:", self.game_check)
-        rules = QLabel("<ol style='margin-left:-20px'>"
-                       + "".join(f"<li style='margin-bottom:6px'>{r}</li>" for r in game.RULES) + "</ol>")
-        rules.setTextFormat(Qt.TextFormat.RichText)
-        rules.setWordWrap(True)
-        form.addRow("Pravidla:", rules)
-        self._add_page("game", "Herní mód",
-                       "Platí pro celý prostor, tedy i na telefonu. Kroky jsou obyčejné podúkoly, "
-                       "po vypnutí zůstanou, jak jsou, a zásoba polínek počká.", body)
+        self.game_combo = QComboBox()
+        for mode_id, name in host.choices():
+            self.game_combo.addItem(name, mode_id)
+        self.game_combo.setCurrentIndex(max(0, self.game_combo.findData(host.mode_id)))
+        form.addRow("Hra:", self.game_combo)
+        self.game_rules = QLabel("")
+        self.game_rules.setTextFormat(Qt.TextFormat.RichText)
+        self.game_rules.setWordWrap(True)
+        form.addRow("Pravidla:", self.game_rules)
+        self.game_combo.currentIndexChanged.connect(lambda _i: self._show_game_rules())
+        self._show_game_rules()
+        self._add_page("game", "Hra",
+                       "Platí pro celý prostor, tedy i na telefonu. Po vypnutí zůstanou úkoly "
+                       "i podúkoly, jak jsou, a stav hry počká.", body)
         self._index_form("game", form, {
-            "Herní mód:": "hra gamifikace špalek polínka zapnout vypnout",
+            "Hra:": "herní režim mód gamifikace zapnout vypnout "
+                    + " ".join(m.name for m in games.MODES) + " mraveniště sousto polínka",
         })
+
+    def _show_game_rules(self) -> None:
+        mode = games.BY_ID.get(self.game_combo.currentData())
+        if mode is None:
+            text = "".join(f"<p style='margin-top:0'><b>{m.name}</b>: {m.summary}</p>" for m in games.MODES)
+        else:
+            text = ("<ol style='margin-left:-20px'>"
+                    + "".join(f"<li style='margin-bottom:6px'>{r}</li>" for r in mode.rules) + "</ol>")
+        self.game_rules.setText(text)
 
     def _build_shortcuts(self) -> None:
         self.shortcut_editor = ShortcutEditor(self.win.shortcuts)
@@ -596,7 +609,7 @@ class SettingsDialog(QDialog):
             "compact_cards": self.compact_check.isChecked(),
             "snooze": self.snooze_parts(),
             "mail": self.mail_form.values(),
-            "game": self.game_check.isChecked(),
+            "game": self.game_combo.currentData(),
             "workspace": self._workspace_path,
             "clear_palette_recent": self.clear_recent_check.isChecked(),
             "reset_geometry": self.reset_geometry_check.isChecked(),

@@ -60,6 +60,7 @@ _PATHS: dict[str, tuple[str, bool]] = {
     "zoom_out": ('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6"/>', False),
     "mail": ('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>', False),
     "axe": ('<path d="M5 21L15 7M12.5 3.5l6.5 5c-1 3.5-3.5 5-7 4.5L9 10.5c1.8-1.5 3-3.8 3.5-7z"/>', False),
+    "cookie": ('<path d="M12 3a9 9 0 1 0 9 9a3 3 0 0 1-4-3a4 4 0 0 1-5-6z"/><path d="M8.5 10v.1M9 15.5v.1M14 15v.1"/>', False),
     "sliders": ('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>', False),
 }
 

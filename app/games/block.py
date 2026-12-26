@@ -1,4 +1,4 @@
-"""Herní mód „Špalek“ – čistá logika bez Qt (parita s Androidem `data/Game.kt`).
+"""Herní režim „Špalek“ – čistá logika bez Qt (parita s Androidem `data/Block.kt`).
 
 Tři pravidla:
 
@@ -8,40 +8,22 @@ Tři pravidla:
 3. Každý krok je polínko, ale počítá se, až když je hotový celý úkol. Jedno
    polínko denně shoří.
 
-Stav hry žije v kořeni prostoru v `_game.yaml`, sdíleném s Androidem. Záměrně
-to není klíč v `_state.yaml`: Android svou kopii `_state.yaml` na Disk jen
-posílá a nestahuje, takže by hru přepisoval starým obsahem.
-
-Dokončení se pozná ze stromu (`settle_tree`), ne z místa, kde se stalo –
-funguje tedy zaškrtávátko, detail, paleta, telefon i zápis přes MCP. Stejně tak
-undo: úkol, který přestal být hotový, polínka zase vrátí.
+Srovnání se stromem (`settle_tree`) popisuje `GameMode.settle`.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
-import yaml
-
-from .storage import parse_dt
-
-GAME_FILE = "_game.yaml"
+from ..storage import parse_dt
+from .base import GameMode, age_text, as_int, is_done as _done, is_workable, plural, remains
 
 STEP_MINUTES = 15   # krok má být hotový na jedno sednutí
 MIN_STEPS = 2
 MAX_STEPS = 5       # víc nedokončených kroků = úkol je na špalek moc velký
 STALE_DAYS = 14     # co leží déle, to se štípe bez ptaní
 CREDITED_MAX = 20   # kolik posledních dokončení si pamatovat (kvůli vrácení)
-
-RULES = (
-    "Na špalku je vždy jen jeden úkol. Vrátit ho nedokončený stojí jedno polínko.",
-    "Co nejde stihnout do 15 minut nebo leží déle než dva týdny, to se nejdřív "
-    "naštípe na 2 až 5 kroků.",
-    "Každý krok je polínko, ale počítá se, až když je hotový celý úkol. "
-    "Jedno polínko denně shoří.",
-)
 
 
 # ----------------------------------------------------------------------------
@@ -56,32 +38,24 @@ class Credit:
 
 
 @dataclass(frozen=True)
-class GameState:
-    on: bool = False
+class BlockState:
     current: str = ""               # _id úkolu na špalku ("" = prázdný)
     stock: int = 0                  # zásoba platná ke dni `day`
-    day: date | None = None
+    day: date | None = None         # None = režim je vypnutý a nic neshoří
     credited: tuple[Credit, ...] = field(default_factory=tuple)
 
     def stock_on(self, today: date) -> int:
         """Zásoba k danému dni: za každý uplynulý den shoří jedno polínko.
-        Vypnutá hra stojí, nic neshoří."""
-        if not self.on or self.day is None:
+        Vypnutý režim stojí, nic neshoří."""
+        if self.day is None:
             return self.stock
         return max(0, self.stock - max(0, (today - self.day).days))
 
-    def at(self, today: date) -> "GameState":
+    def at(self, today: date) -> "BlockState":
         """Tentýž stav přepočítaný ke dni `today` (před každou změnou zásoby)."""
         # hodiny posunuté zpět nesmí polínka přidat ani vrátit den do minulosti
         day = max(self.day, today) if self.day is not None else today
         return replace(self, stock=self.stock_on(today), day=day)
-
-
-def _int(value) -> int:
-    try:
-        return max(0, int(value or 0))
-    except (TypeError, ValueError):
-        return 0
 
 
 def _day(value) -> date | None:
@@ -89,27 +63,25 @@ def _day(value) -> date | None:
     return dt.date() if dt is not None else None
 
 
-def parse_state(data) -> GameState:
+def parse_state(data) -> BlockState:
     """Tolerantní načtení: co nejde přečíst, má výchozí hodnotu."""
     if not isinstance(data, dict):
-        return GameState()
+        return BlockState()
     credited = []
     raw = data.get("_credited")
     for c in raw if isinstance(raw, list) else []:
         if isinstance(c, dict) and c.get("_id") and _day(c.get("_day")):
-            credited.append(Credit(str(c["_id"]), _int(c.get("_logs")), _day(c["_day"])))
-    return GameState(
-        on=data.get("_on") is True,
+            credited.append(Credit(str(c["_id"]), as_int(c.get("_logs")), _day(c["_day"])))
+    return BlockState(
         current=str(data.get("_current") or ""),
-        stock=_int(data.get("_stock")),
+        stock=as_int(data.get("_stock")),
         day=_day(data.get("_day")),
         credited=tuple(credited[:CREDITED_MAX]),
     )
 
 
-def dump_state(state: GameState) -> dict:
+def dump_state(state: BlockState) -> dict:
     return {
-        "_on": state.on,
         "_current": state.current,
         "_stock": state.stock,
         "_day": state.day.isoformat() if state.day else "",
@@ -121,10 +93,6 @@ def dump_state(state: GameState) -> dict:
 # ----------------------------------------------------------------------------
 # Úkoly a kroky
 # ----------------------------------------------------------------------------
-def _done(node) -> bool:
-    return node.meta.get("_status") == "done"
-
-
 def steps(node) -> list:
     """Kroky úkolu = nejnižší podúkoly v pořadí stromu (úkol bez podúkolů: nic)."""
     out = []
@@ -180,8 +148,7 @@ def suggest(roots, now: datetime):
             for c in node.children:
                 walk(c, depth + 1)
             return
-        st = node.meta.get("_status")
-        if st in ("todo", "in_progress") or node.snooze_elapsed():
+        if is_workable(node):
             if depth:
                 nested.append(node)
             elif not node.title.startswith("_"):
@@ -249,7 +216,7 @@ class StepRow:
 
 
 @dataclass(frozen=True)
-class GameView:
+class BlockView:
     """Všechno, co panel hry vykresluje."""
     stock: int
     task_id: str = ""
@@ -269,14 +236,14 @@ class GameView:
         return bool(self.task_id)
 
 
-def build_view(state: GameState, roots, node_by_id, now: datetime) -> GameView:
+def build_view(state: BlockState, roots, node_by_id, now: datetime) -> BlockView:
     stock = state.stock_on(now.date())
     task = node_by_id(state.current)
     if task is None or _done(task):
         hint = suggest(roots, now)
         if hint is None:
-            return GameView(stock)
-        return GameView(stock, hint_id=hint.task_id, hint_title=hint.title,
+            return BlockView(stock)
+        return BlockView(stock, hint_id=hint.task_id, hint_title=hint.title,
                         hint_age=age_text(hint, now))
     all_steps = steps(task)
     flags = [_done(s) for s in all_steps]
@@ -289,7 +256,7 @@ def build_view(state: GameState, roots, node_by_id, now: datetime) -> GameView:
     elif now_i is None:
         rows.append(StepRow(task.task_id, "Dokončit celý úkol", False, True, whole=True))
     left = flags.count(False)
-    return GameView(
+    return BlockView(
         stock, task.task_id, task.title, tuple(rows),
         before=start, after=len(all_steps) - end,
         pieces=left if left else 1, total=max(1, len(all_steps)), pending=flags.count(True),
@@ -299,20 +266,11 @@ def build_view(state: GameState, roots, node_by_id, now: datetime) -> GameView:
 # ----------------------------------------------------------------------------
 # Změny stavu (čisté funkce)
 # ----------------------------------------------------------------------------
-def switched(state: GameState, on: bool, today: date) -> GameState:
-    """Zapnutí / vypnutí. Vypnutá hra stojí: zásoba se zmrazí a po zapnutí hoří dál."""
-    if on == state.on:
-        return state
-    if on:
-        return replace(state, on=True, day=today)
-    return replace(state.at(today), on=False)
-
-
-def put(state: GameState, task_id: str) -> GameState:
+def put(state: BlockState, task_id: str) -> BlockState:
     return replace(state, current=task_id)
 
 
-def given_back(state: GameState, today: date) -> GameState:
+def given_back(state: BlockState, today: date) -> BlockState:
     """Vrácení nedokončeného úkolu: stojí jedno polínko."""
     s = state.at(today)
     return replace(s, current="", stock=max(0, s.stock - 1))
@@ -326,21 +284,16 @@ class Finished:
     logs: int
 
 
-def settle_tree(state: GameState, node_by_id, today: date,
-                seen_done: set[str]) -> tuple[GameState, Finished | None]:
+def settle_tree(state: BlockState, node_by_id, today: date,
+                seen_done: set[str]) -> tuple[BlockState, Finished | None]:
     """Srovná hru se stromem úkolů. Volá se po každé změně stromu.
 
     - Započítaný úkol, který přestal být hotový (undo, ruční vrácení), svoje
       polínka vrátí; dokončený dnes se vrátí i na prázdný špalek.
     - Hotový úkol na špalku se započítá a špalek se uvolní.
 
-    `seen_done` drží id, která tahle instance opravdu viděla hotová. Bez něj by
-    strom, který ještě nestihl načíst cizí změny (synchronizace přes Disk),
-    vypadal jako vrácení dokončeného úkolu. Chybějící úkol se nechává být ze
-    stejného důvodu.
+    Chybějící úkol se nechává být (strom se nemusel ještě celý stáhnout).
     """
-    if not state.on:
-        return state, None
     finished = None
     for c in state.credited:
         node = node_by_id(c.task_id)
@@ -372,10 +325,6 @@ def settle_tree(state: GameState, node_by_id, today: date,
 # ----------------------------------------------------------------------------
 # Texty (stejné znění jako na Androidu)
 # ----------------------------------------------------------------------------
-def plural(n: int, one: str, few: str, many: str) -> str:
-    return f"{n} {one if n == 1 else few if 2 <= n <= 4 else many}"
-
-
 def logs_text(n: int) -> str:
     return plural(n, "polínko", "polínka", "polínek")
 
@@ -386,18 +335,11 @@ def steps_text(n: int) -> str:
 
 def remaining_text(n: int) -> str:
     """„Zbývají 2 kroky“ / „Zbývá 5 kroků“."""
-    return ("Zbývají " if 2 <= n <= 4 else "Zbývá ") + steps_text(n)
+    return f"{remains(n)} {steps_text(n)}"
 
 
 def stock_text(n: int) -> str:
     return "Bez zásoby" if n <= 0 else "Zásoba na " + plural(n, "den", "dny", "dní")
-
-
-def age_text(node, now: datetime) -> str:
-    """„Čeká 6 týdnů“ ("" = kratší než týden nebo neznámé stáří)."""
-    created = parse_dt(node.meta.get("_created"))
-    weeks = (now - created).days // 7 if created is not None else 0
-    return "Čeká " + plural(weeks, "týden", "týdny", "týdnů") if weeks > 0 else ""
 
 
 def finished_text(logs: int, stock: int) -> str:
@@ -406,50 +348,33 @@ def finished_text(logs: int, stock: int) -> str:
     return f"Celý úkol hotový, +{logs_text(logs)}. {stock_text(stock)}"
 
 
-# ----------------------------------------------------------------------------
-# Soubor v prostoru
-# ----------------------------------------------------------------------------
-class GameStore:
-    """Stav hry v `_game.yaml`. Čte se znovu, jen když se soubor změnil
-    (může ho přepsat telefon přes synchronizaci)."""
+class BlockMode(GameMode):
+    id = "block"
+    name = "Špalek"
+    icon = "axe"
+    summary = "Přísnější: jeden úkol, malé kroky, nic rozdělaného."
+    rules = (
+        "Na špalku je vždy jen jeden úkol. Vrátit ho nedokončený stojí jedno polínko.",
+        "Co nejde stihnout do 15 minut nebo leží déle než dva týdny, to se nejdřív "
+        "naštípe na 2 až 5 kroků.",
+        "Každý krok je polínko, ale počítá se, až když je hotový celý úkol. "
+        "Jedno polínko denně shoří.",
+    )
 
-    def __init__(self, root: Path):
-        self.path = Path(root) / GAME_FILE
-        self._stamp: tuple | None = None
-        self._state = GameState()
-        self.seen_done: set[str] = set()
+    def parse(self, data):
+        return parse_state(data)
 
-    def _file_stamp(self) -> tuple | None:
-        try:
-            st = self.path.stat()
-            return st.st_mtime_ns, st.st_size
-        except OSError:
-            return None
+    def dump(self, state):
+        return dump_state(state)
 
-    @property
-    def state(self) -> GameState:
-        stamp = self._file_stamp()
-        if stamp is not None and stamp != self._stamp:
-            try:
-                data = yaml.safe_load(self.path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, yaml.YAMLError):
-                return self._state  # rozepsaný soubor: zkusí se příště
-            self._state = parse_state(data)
-            self._stamp = stamp
-        return self._state
+    def started(self, state, now):
+        return replace(state, day=now.date())
 
-    def save(self, state: GameState) -> None:
-        if state == self.state:
-            return
-        self._state = state
-        try:
-            with open(self.path, "w", encoding="utf-8") as f:
-                yaml.safe_dump(dump_state(state), f, allow_unicode=True, sort_keys=False)
-        except OSError:
-            return  # hra není kritická, nesmí shodit práci s úkoly
-        self._stamp = self._file_stamp()
+    def stopped(self, state, now):
+        return replace(state.at(now.date()), day=None)
 
-    def settle(self, node_by_id, today: date) -> Finished | None:
-        state, finished = settle_tree(self.state, node_by_id, today, self.seen_done)
-        self.save(state)
-        return finished
+    def settle(self, state, tree, now, seen_done):
+        return settle_tree(state, tree.node_by_id, now.date(), seen_done)
+
+
+MODE = BlockMode()
