@@ -225,6 +225,7 @@ písmeno), ve stromu se pohybuješ šipkami, `Enter` skočí z úkolu do editoru
 | `Ctrl+Z` | Vrátit zpět (undo) | fokus na stromu / kartách |
 | `Ctrl+Enter` | Přepnout hotovo | fokus na stromu / kartách |
 | `Ctrl+Shift+B` | Zablokovat sourozence (i s podúkoly) | kdekoli |
+| `Ctrl+Shift+J` | Pracovat na vybraném úkolu (jen hra Mravenci) | kdekoli |
 | `Ctrl+Shift+U` | Ukousnout kousek z vybraného úkolu (jen hra Mravenci) | kdekoli |
 | `Ctrl+Shift+K` | Dát vybraný úkol na špalek (jen hra Špalek) | kdekoli |
 | `Ctrl+S` / `F5` | Uložit / obnovit | kdekoli |
@@ -353,7 +354,21 @@ vypnutí hry zůstanou.
 3. **Deset soust je nová komůrka a v ní nález.** Nic se neztrácí, ani po pauze. Kliknutím na
    kresbu se otevře mraveniště se seznamem toho, co v které komůrce leží.
 
-**Na panelu je úkol, který je právě vybraný.** Když žádný vybraný není, je tam nejvrchnější
+**Práce se začíná a zastavuje.** *Začít* na panelu nebo *Pracovat na tomhle úkolu*
+(`Ctrl+Shift+J`, kontextová nabídka) přivede k sušence pět mravenců:
+
+- Každých pět minut, kdy se na úkolu nic neděje, jeden odejde. Když odejdou všichni, práce se
+  zastaví. O sousta se nepřijde.
+- **Rozdělení** úkolu na podúkoly je zdrží o pět minut, podruhé až po něčem hotovém.
+- **Dokončení** úkolu nebo podúkolu přivede zpátky všechny, i když už odešli.
+- Počítá se jen to, co se stane na zpracovávaném úkolu nebo pod ním, a je jedno, jestli
+  z panelu, zaškrtávátkem, novým podúkolem nebo z telefonu. Nový úkol jinde nic nezmění;
+  hotový úkol jinde je sousto, ale mravence nevrátí.
+- *Stop* čas zastaví a *Pokračovat* naváže tam, kde se skončilo (druhý den se začíná nanovo).
+- Při práci panel drží zpracovávaný úkol, i když se vybere něco jiného. Po celém dokončeném
+  úkolu se z panelu pokračuje rovnou dalším.
+
+**Jindy je na panelu úkol, který je právě vybraný.** Když žádný vybraný není, je tam nejvrchnější
 z aktuálního zobrazení (podle filtru, řazení i sbalených větví), ve stromu nejvrchnější list.
 Totéž platí po změně filtru, dokud si uživatel něco nevybere sám.
 
@@ -389,6 +404,12 @@ _mode: ants             # zapnutý režim ('' = vypnuto)
 ants:
   _since: '2026-12-26T18:40:00'   # od kdy se dokončení počítají
   _total: 12                      # sousta celkem
+  _work:                          # poslední práce (chybí, dokud se nezačalo)
+    _task: 77ab…                  # na čem se pracuje
+    _fresh: '2026-12-26T19:00:00' # kdy byli u sušenky naposledy všichni
+    _mark: '2026-12-26T19:00:00'  # pokrok se počítá od téhle chvíle
+    _hold: ''                     # kdy je zdrželo rozdělení
+    _off: ''                      # kdy se práce zastavila ('' = běží)
   _crumbs:                        # posledních 100 soust, nejnovější první
   - {_id: 0f4c…, _title: Zavolat, _at: '2026-12-26T18:52:10'}
 block:
@@ -529,6 +550,6 @@ výběr a pohled**:
 | `test_startup.py` | start: nedostupný uložený prostor -> varování, volba jiného, jinak výchozí místní bez přepsání cesty; `main.excepthook` -> `crash.log` + dialog |
 | `test_webeditor.py` | editor popisu Milkdown (QtWebEngine): načtení bundlu, most QWebChannel, obsah tam a zpět, hlášení změn, zdrojový režim, téma ze `theme.py`, volba enginu a fallback na Qt (bez QtWebEngine se přeskočí) |
 | `test_settings.py` | nastavení: jedno okno se sekcemi, hledání (sekce, zvýraznění, filtr zkratek, `Enter`/`Esc`), aplikace hodnot přes akce (téma, zoom, karty, odklad, e-mail, údržba), přepínání z palety (odklad, interval e-mailu), otevření sekcí z menu, samostatné dialogy |
-| `test_ants.py` | herní režim Mravenci: který úkol je na kartě (výběr, nejvrchnější v zobrazení, filtr, sbalené větve), počítání soust, undo, dvě zařízení nad jedním souborem, komůrky; `_game.yaml` s více režimy a převod z beta8; průchod `MainWindow` (výběr hry, kousek jako skutečný podúkol, komůrka, mraveniště, nastavení) |
+| `test_ants.py` | herní režim Mravenci: který úkol je na kartě (výběr, nejvrchnější v zobrazení, filtr, sbalené větve), práce a odcházení mravenců (co je pokrok, zdržení, pauza, návrat), počítání soust, undo, dvě zařízení nad jedním souborem, komůrky; `_game.yaml` s více režimy a převod z beta8; průchod `MainWindow` (výběr hry, kousek jako skutečný podúkol, komůrka, mraveniště, nastavení) |
 | `test_game.py` | herní režim Špalek: zásoba a její ubývání, kdy štípat, dokončení a undo podle stromu, neúplná synchronizace, průchod `MainWindow` (panel, kroky, rozštípnutí, vrácení, téma, zoom, úzké okno, vypnutí) |
 | `test_mail_import.py` | e-mail → úkoly: parsování zpráv (RFC 2047, HTML → markdown, přílohy), sekce `_INBOX` (vznik, opětovné použití, `_Inbox`), přílohy s relativní cestou, duplicity podle `_mail_id`, nastavení, průchod `MainWindow` s falešnou schránkou (vlákna, označení jako přečtené, aktivní úkol, chyba, timer, undo) |

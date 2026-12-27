@@ -70,6 +70,9 @@ class GameController:
     def refresh(self) -> None:
         """Promítne stav hry a strom do panelu."""
 
+    def tick(self) -> None:
+        """Volá se každou sekundu, když je režim zapnutý."""
+
     def on_event(self, event, startup: bool) -> None:
         """Událost ze `settle`; `startup` = prostor se teprve otevírá."""
 

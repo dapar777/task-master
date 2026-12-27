@@ -142,6 +142,8 @@ class GameHost(QWidget):
         """Volá se každou sekundu; přes půlnoc se mění „dnes“."""
         if date.today() != self._day:
             self.refresh()
+        elif self.active is not None:
+            self.active.tick()
 
     def done_note(self, nodes) -> str:
         ctl = self.active

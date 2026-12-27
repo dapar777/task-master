@@ -30,7 +30,11 @@ from .base import ElideLabel, GameController
 
 
 class AntScene(QWidget):
-    """Řez mraveništěm: sušenka (úkol), mravenci s dnešními sousty a komůrky."""
+    """Řez mraveništěm: sušenka (úkol), mravenci a komůrky.
+
+    Při práci stojí mravenci u sušenky a jeden po druhém odcházejí; jindy jdou
+    po zemi s dnešními sousty.
+    """
 
     clicked = Signal()
 
@@ -42,7 +46,8 @@ class AntScene(QWidget):
         self._view = game.AntsView(0, 0)
         self._shown = self._view      # za chůze ještě starý stav
         self._still: QPixmap | None = None
-        self._ant: QPixmap | None = None
+        self._ants: dict[str, QPixmap] = {}
+        self._carrying = False        # kdo právě jde: se soustem, nebo odchází s prázdnou
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip("Otevřít mraveniště")
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -57,26 +62,46 @@ class AntScene(QWidget):
     def retheme(self) -> None:
         self._k = self.SCALE * theme.zoom()
         self.setFixedSize(round(art.SCENE_W * self._k), round(art.SCENE_H * self._k))
-        self._still = self._ant = None
+        self._still = None
+        self._ants = {}
         self.update()
 
     def set_view(self, view: game.AntsView, carry: bool = False) -> None:
         """Nový stav; `carry` = přibylo sousto, mravenec ho nejdřív donese."""
         self._view = view
-        self.setAccessibleName(f"Mraveniště: {game.nest_text(view.total)}. {game.goal_text(view.total)}")
-        animate = self.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration, None, self) > 0
-        if carry and animate and self.isVisible():
-            self.walk.stop()
-            self.walk.start()
-            return
-        if self.walk.state() != QVariantAnimation.State.Running or view.total < self._shown.total:
-            self.walk.stop()
-            self._arrived()
+        self.setAccessibleName(f"Mraveniště: {game.nest_text(view.total)}. {game.goal_text(view.total)}. {view.line}")
+        animate = (self.isVisible()
+                   and self.style().styleHint(QStyle.StyleHint.SH_Widget_Animation_Duration, None, self) > 0)
+        walking = self.walk.state() == QVariantAnimation.State.Running
+        old = self._shown
+        if carry and animate:
+            self._go(art.ANT_WAIT_X, carrying=True)
+        elif old.phase == game.RUN and view.phase in (game.RUN, game.GONE) and view.ants < old.ants and animate:
+            self._go(self._queue_x(view.ants), carrying=False)
+            self._show(view)
+        elif not (walking and self._carrying) or view.total < old.total:
+            if self._carrying:
+                self.walk.stop()
+            self._show(view)
 
-    def _arrived(self) -> None:
-        self._shown = self._view
+    def _go(self, x: float, carrying: bool) -> None:
+        self.walk.stop()
+        self._carrying = carrying
+        self.walk.setStartValue(float(x))
+        self.walk.start()
+
+    @staticmethod
+    def _queue_x(i: int) -> float:
+        return art.ANT_WAIT_X + i * art.ANT_QUEUE_STEP
+
+    def _show(self, view: game.AntsView) -> None:
+        self._shown = view
         self._still = None
         self.update()
+
+    def _arrived(self) -> None:
+        self._carrying = False
+        self._show(self._view)
 
     def _pixmap(self, body: str, w: float, h: float) -> QPixmap:
         dpr = self.devicePixelRatioF()
@@ -94,21 +119,28 @@ class AntScene(QWidget):
         if self._still is None:
             last = (v.rooms - 1) % len(game.FINDS) if v.rooms else None
             self._still = self._pixmap(art.scene_svg(v.in_room, last, v.bites), art.SCENE_W, art.SCENE_H)
-        if self._ant is None:
-            self._ant = self._pixmap(art.layers_svg(art.ANT), art.ANT_W, art.ANT_H)
+        if not self._ants:
+            self._ants = {name: self._pixmap(svg, art.ANT_W, art.ANT_H) for name, svg in (
+                ("crumb", art.layers_svg(art.ANT)), ("bare", art.layers_svg(art.ANT_BODY)),
+                ("waiting", art.waiting_ant_svg()))}
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         clip = QPainterPath()
         clip.addRoundedRect(QRectF(self.rect()), theme.px(8), theme.px(8))
         p.setClipPath(clip)
         p.drawPixmap(0, 0, self._still)
-        xs = [art.ANT_TRAIL_X - i * art.ANT_STEP for i in range(min(4, v.today))]
-        if self.walk.state() == QVariantAnimation.State.Running:
-            xs.append(float(self.walk.currentValue()))
-        elif v.kind == game.BITE and v.task_id:
-            xs.append(art.ANT_WAIT_X)
-        for x in xs:
-            p.drawPixmap(QPointF(x * self._k, art.ANT_Y * self._k), self._ant)
+        walking = self.walk.state() == QVariantAnimation.State.Running
+        ants = []
+        if v.phase == game.IDLE:
+            ants = [("crumb", art.ANT_TRAIL_X - i * art.ANT_STEP) for i in range(min(4, v.today))]
+            if v.kind == game.BITE and v.task_id and not walking:
+                ants.append(("crumb", art.ANT_WAIT_X))
+        else:
+            ants = [("waiting", self._queue_x(i)) for i in range(v.ants)]
+        if walking:
+            ants.append(("crumb" if self._carrying else "bare", float(self.walk.currentValue())))
+        for name, x in ants:
+            p.drawPixmap(QPointF(x * self._k, art.ANT_Y * self._k), self._ants[name])
         if self.hasFocus():
             p.setClipping(False)
             p.setPen(QPen(QColor(theme.current().accent), 2))
@@ -129,7 +161,7 @@ class AntScene(QWidget):
 class AntsPanel(QFrame):
     """Úkol, na kterém se právě pracuje, a tři tlačítka pod ním."""
 
-    actionRequested = Signal(str)   # "enter" / "bite" / "done" / "skip"
+    actionRequested = Signal(str)   # "start" / "stop" / "enter" / "bite" / "done" / "skip"
     nestRequested = Signal()
 
     NARROW_BELOW = 640              # px bez zoomu: užší panel je bez kresby
@@ -198,9 +230,9 @@ class AntsPanel(QFrame):
         self.small.setVisible(bool(view.small))
         self.title.set_full(view.title or game.NOTHING)
         self.today.setText(f"Dnes {view.today}")
-        self.goal.set_full(game.goal_text(view.total))
-        if old is None or old.kind != view.kind or bool(old.task_id) != bool(view.task_id):
-            self._fill_buttons(game.ACTIONS[view.kind] if view.task_id else ())
+        self.goal.set_full(view.line or game.goal_text(view.total))
+        if old is None or old.actions != view.actions:
+            self._fill_buttons(view.actions)
 
     def _fill_buttons(self, actions) -> None:
         self.buttons = {}
@@ -211,9 +243,10 @@ class AntsPanel(QFrame):
                 w.deleteLater()
         for i, (action, label) in enumerate(actions):
             b = PrimaryButton(label, parent=self.buttons_box) if i == 0 else QPushButton(label, self.buttons_box)
-            if action == "skip":
+            if action in ("skip", "stop"):
                 b.setProperty("quiet", "true")
-                b.setToolTip("Další úkol pod ním v zobrazení")
+            b.setToolTip({"skip": "Další úkol pod ním v zobrazení", "stop": "Mravenci počkají, jak jsou",
+                          "start": "U sušenky počká pět mravenců"}.get(action, ""))
             b.clicked.connect(lambda _c=False, a=action: self.actionRequested.emit(a))
             self.buttons[action] = b
             self._buttons.addWidget(b)
@@ -468,13 +501,15 @@ class NestDialog(QDialog):
 # ----------------------------------------------------------------------------
 class AntsController(GameController):
     mode = game.MODE
-    COMMANDS = {"ants.bite": "bite", "ants.done": "done", "ants.skip": "skip", "ants.nest": "nest"}
-    TREE_COMMANDS = ("ants.bite",)
-    ICONS = {"ants.bite": "cookie", "ants.done": "check", "ants.skip": "rotate", "ants.nest": "cookie"}
+    COMMANDS = {"ants.start": "take", "ants.stop": "stop", "ants.bite": "bite", "ants.done": "done",
+                "ants.skip": "skip", "ants.nest": "nest"}
+    TREE_COMMANDS = ("ants.start", "ants.bite")
+    ICONS = {"ants.start": "play", "ants.stop": "pause", "ants.bite": "cookie", "ants.done": "check", "ants.skip": "rotate", "ants.nest": "cookie"}
 
     def __init__(self, win, host):
         super().__init__(win, host)
         self._carry = False
+        self._next: datetime | None = None
         self.room_dialog: RoomDialog | None = None
 
     def build_panel(self) -> AntsPanel:
@@ -484,14 +519,23 @@ class AntsController(GameController):
         return panel
 
     def on_card(self):
-        """Úkol na kartě: vybraný, jinak nejvrchnější v zobrazení."""
-        return game.on_card(self.state, self.chosen(), self.shown())
+        """Úkol na kartě: zpracovávaný, jinak vybraný, jinak nejvrchnější v zobrazení."""
+        return game.on_card(self.state, self.win.workspace, self.chosen(), self.shown(), datetime.now())
 
     def refresh(self) -> None:
         carry, self._carry = self._carry, False
-        self.panel.set_view(game.build_view(self.state, self.on_card(), datetime.now()), carry)
+        view = game.build_view(self.state, self.win.workspace, self.on_card(), datetime.now())
+        self._next = view.next
+        self.panel.set_view(view, carry)
+
+    def tick(self) -> None:
+        if self._next is not None and datetime.now() >= self._next:
+            self.refresh()   # odešel mravenec nebo ubyla minuta
 
     def on_event(self, event, startup: bool) -> None:
+        if isinstance(event, game.Held):
+            self.say(game.HELD_TEXT, 6000)
+            return
         self._carry = not startup
         self.say(game.carried_text(event, self.state.total), 6000)
         if event.room is not None and not startup:
@@ -515,6 +559,34 @@ class AntsController(GameController):
                 self.bite(node.task_id)
         else:
             getattr(self, action)()
+
+    def _start(self, node) -> None:
+        self.save(game.start(self.state, self.win.workspace, node.task_id, datetime.now()))
+        self.refresh()
+
+    def start(self) -> None:
+        """Začne pracovat na úkolu z karty."""
+        node = self.on_card()
+        if node is None:
+            return
+        if node is not self.win._current_node:
+            self.focus(node)
+        self._start(node)
+
+    def take(self) -> None:
+        """Začne pracovat na vybraném úkolu, i když se zrovna pracuje na jiném."""
+        node = game.in_front(self.state, self.chosen(), self.shown())
+        if node is None:
+            self.say(game.NOTHING, 3000)
+            return
+        if node is not self.win._current_node:
+            self.focus(node)
+        self._start(node)
+
+    def stop(self) -> None:
+        """Zastaví práci; mravenci počkají."""
+        self.save(game.stop(self.state, datetime.now()))
+        self.refresh()
 
     def bite(self, task_id: str = "") -> None:
         """Ukousne kousek z úkolu (bez id z vybraného) a vybere ho."""
@@ -546,7 +618,9 @@ class AntsController(GameController):
         """Po dokončení vybere, co je na řadě; zvýrazněný řádek tak sedí s kartou."""
         if self.host.active is not self or node.meta.get("_status") != "done":
             return
-        after = game.on_card(self.state, node, self.shown())
+        # celý úkol je hotový: práce pokračuje na tom, co je na řadě
+        self.save(game.go_on(self.state, self.win.workspace, node, self.shown(), datetime.now()))
+        after = game.on_card(self.state, self.win.workspace, node, self.shown(), datetime.now())
         if after is not None:
             self.focus(after)
 

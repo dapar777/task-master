@@ -46,6 +46,8 @@ COMMAND_DEFS: dict[str, tuple[str, str, str, str]] = {
     "task.make_sequence": ("Vytvořit sekvenci z označených", "Úkoly",
                            "Ctrl+Shift+R", "window"),
     # Herní režimy (app/games, app/gameui); v menu jen příkazy zapnutého
+    "ants.start": ("Pracovat na tomhle úkolu", "Úkoly", "Ctrl+Shift+J", "window"),
+    "ants.stop": ("Mravenci: zastavit práci", "Úkoly", "", "window"),
     "ants.bite": ("Ukousnout kousek úkolu", "Úkoly", "Ctrl+Shift+U", "window"),
     "ants.done": ("Dokončit úkol z karty Mravenců", "Úkoly", "", "window"),
     "ants.skip": ("Mravenci: další úkol v zobrazení", "Úkoly", "", "window"),

@@ -2,7 +2,8 @@
 a výběr hry v okně.
 
 Hlídá hlavně: na kartě je vybraný úkol, jinak nejvrchnější v zobrazení (ve
-stromu nejvrchnější list); počítá se každé dokončení právě jednou (i po přepsání
+stromu nejvrchnější list); při práci karta drží zpracovávaný úkol, mravenci bez
+pokroku odcházejí a pokrok je jen to, co se stane pod ním; počítá se každé dokončení právě jednou (i po přepsání
 souboru z telefonu), undo sousto vezme, pozdější vrácení ne.
 """
 import atexit
@@ -93,22 +94,22 @@ wf = task(ws, todo, "Workflow", 90)
 inbox = task(ws, None, "_INBOX", 90)
 rano = task(ws, inbox, "Ráno", 0)
 vse = strom(ws)
-check("nic vybraného: nejvrchnější list, na kterém se dá pracovat", ants.on_card(S, None, vse) is l1)
-check("rozhoduje pořadí v zobrazení, ne stáří", ants.on_card(S, None, [rano, wf, l1]) is rano)
-check("vybraný úkol má přednost", ants.on_card(S, wf, vse) is wf)
-check("a je tam, i když zrovna čeká", ants.on_card(S, cek, vse) is cek)
-check("vybraný úkol s podúkoly je tam celý", ants.on_card(S, kurz, vse) is kurz)
-v = ants.build_view(S, kurz, NOW)
+check("nic vybraného: nejvrchnější list, na kterém se dá pracovat", ants.in_front(S, None, vse) is l1)
+check("rozhoduje pořadí v zobrazení, ne stáří", ants.in_front(S, None, [rano, wf, l1]) is rano)
+check("vybraný úkol má přednost", ants.in_front(S, wf, vse) is wf)
+check("a je tam, i když zrovna čeká", ants.in_front(S, cek, vse) is cek)
+check("vybraný úkol s podúkoly je tam celý", ants.in_front(S, kurz, vse) is kurz)
+v = ants.build_view(S, ws, kurz, NOW)
 check("a řekne, kolik kousků zbývá", v.kind == ants.GROUP and v.small == "TODO · zbývají 2 kousky"
-      and [a for a, _t in ants.ACTIONS[v.kind]] == ["enter", "bite", "skip"] and ants.first_piece(kurz) is l1)
-check("vybraná sekce = první úkol z ní", ants.on_card(S, inbox, vse) is rano)
+      and [a for a, _t in v.actions] == ["start", "enter", "skip"] and ants.first_piece(kurz) is l1)
+check("vybraná sekce = první úkol z ní", ants.in_front(S, inbox, vse) is rano)
 check("sekce sama na kartu nejde", ants.is_section(todo) and ants.is_section(inbox) and not ants.is_section(wf))
 check("kořenový úkol sekce není", not ants.is_section(task(new_ws("root"), None, "Koupit mléko")))
-check("sbalená větev: nejvrchnější list, který je vidět", ants.on_card(S, None, strom(ws, [kurz])) is wf)
-check("všechno sbalené: první úkol z nejvrchnější sekce", ants.on_card(S, None, strom(ws, [todo, inbox])) is l1)
-check("podúkoly schované filtrem: úkol, který vidět je", ants.on_card(S, None, [todo, kurz]) is kurz)
-check("prázdné zobrazení", ants.on_card(S, None, []) is None and ants.build_view(S, None, NOW) == ants.AntsView(0, 0))
-order, cur = [], ants.on_card(S, None, vse)
+check("sbalená větev: nejvrchnější list, který je vidět", ants.in_front(S, None, strom(ws, [kurz])) is wf)
+check("všechno sbalené: první úkol z nejvrchnější sekce", ants.in_front(S, None, strom(ws, [todo, inbox])) is l1)
+check("podúkoly schované filtrem: úkol, který vidět je", ants.in_front(S, None, [todo, kurz]) is kurz)
+check("prázdné zobrazení", ants.in_front(S, None, []) is None and ants.build_view(S, ws, None, NOW) == ants.AntsView(0, 0))
+order, cur = [], ants.in_front(S, None, vse)
 for _ in range(5):
     order.append(cur.title)
     cur = ants.next_shown(cur, vse)
@@ -118,10 +119,10 @@ check("Jiný z celého úkolu přeskočí jeho vlastní kousky", ants.next_shown
 check("Jiný z čekajícího jde na další pod ním", ants.next_shown(cek, vse) is l1)
 zav = strom(ws, [todo, inbox])
 check("Jiný funguje i se sbalenými sekcemi", ants.next_shown(l1, zav) is rano and ants.next_shown(rano, zav) is l1)
-v = ants.build_view(S, wf, NOW)
+v = ants.build_view(S, ws, wf, NOW)
 check("celý úkol: kde je a jak dlouho čeká", v.kind == ants.WHOLE and v.small == "TODO · čeká 12 týdnů" and v.bites == 0)
 kus = task(ws, wf, "Kousek", 0)
-v = ants.build_view(S, kus, NOW)
+v = ants.build_view(S, ws, kus, NOW)
 check("čerstvý kousek", v.kind == ants.BITE and v.small == "Kousek z: Workflow" and v.bites == 1)
 
 print("2) Počítání soust")
@@ -129,14 +130,14 @@ seen = set()
 done(kus, at(1))
 s, ev = ants.settle_tree(S, ws, at(1), seen)
 check("kousek je sousto", s.total == 1 and ev == ants.Carried(1) and s.crumbs[0].title == "Kousek" and s.today(NOW) == 1)
-v = ants.build_view(s, ants.on_card(s, kus, vse), at(1))
+v = ants.build_view(s, ws, ants.in_front(s, kus, vse), at(1))
 check("po kousku je na kartě zbytek téhož úkolu", v.task_id == wf.task_id and v.kind == ants.REST and v.bites == 1)
-check("dávno hotový vybraný úkol nic neznamená", ants.on_card(S, kus, vse) is l1)
+check("dávno hotový vybraný úkol nic neznamená", ants.in_front(S, kus, vse) is l1)
 check("podruhé už se nic nepočítá", ants.settle_tree(s, ws, at(2), seen) == (s, None))
 undone(kus)
 u, ev = ants.settle_tree(s, ws, at(2), seen)
 check("undo sousto vezme a vybraný kousek je zpátky na kartě", u.total == 0 and u.crumbs == () and ev is None
-      and ants.on_card(u, kus, vse) is kus)
+      and ants.in_front(u, kus, vse) is kus)
 u2, _ = ants.settle_tree(s, ws, at(2), set())
 check("strom, který kousek hotový ještě neviděl, nic nebere (synchronizace)", u2 == s)
 done(kus, at(1))
@@ -144,20 +145,20 @@ u3, _ = ants.settle_tree(s, ws, at(3), seen)
 check("a po stažení se nic nezdvojí", u3 == s)
 done(l2, at(4))
 s, _ = ants.settle_tree(s, ws, at(4), seen)
-check("za posledním kouskem je na řadě první, který zbývá", s.total == 2 and ants.on_card(s, l2, vse) is l1)
+check("za posledním kouskem je na řadě první, který zbývá", s.total == 2 and ants.in_front(s, l2, vse) is l1)
 undone(l2)
 later, ev = ants.settle_tree(s, ws, at(0, 1), seen)
 check("vrácení až další den sousto nechá", later.total == 2 and ev is None)
 done(l1, at(4, 1))
 later, _ = ants.settle_tree(later, ws, at(4, 1), seen)
-check("po kousku je na řadě další pod ním", later.total == 3 and ants.on_card(later, l1, vse) is l2)
+check("po kousku je na řadě další pod ním", later.total == 3 and ants.in_front(later, l1, vse) is l2)
 done(l2, at(5, 1))
 later, ev = ants.settle_tree(later, ws, at(5, 1), seen)
 check("a nové dokončení přinese další sousto", later.total == 4 and ev.count == 1)
-check("když kousky dojdou, zbývá celý úkol", ants.on_card(later, l2, vse) is kurz)
+check("když kousky dojdou, zbývá celý úkol", ants.in_front(later, l2, vse) is kurz)
 done(kurz, at(6, 1))
 later, _ = ants.settle_tree(later, ws, at(6, 1), seen)
-check("po celém úkolu ze sekce platí nejvrchnější v zobrazení", ants.on_card(later, kurz, vse) is wf)
+check("po celém úkolu ze sekce platí nejvrchnější v zobrazení", ants.in_front(later, kurz, vse) is wf)
 old = task(ws, todo, "Hotové dávno", 30)
 done(old, at(-600))
 check("co bylo hotové před zapnutím, se nepočítá", ants.settle_tree(later, ws, at(6, 1), seen) == (later, None))
@@ -167,6 +168,139 @@ b1, _ = ants.settle_tree(S, ws, at(8), set())
 bez.meta["_modified"] = at(9).isoformat(timespec="seconds")
 check("bez času dokončení stačí poslední změna, ale jen jednou",
       any(c.title == "Bez času dokončení" for c in b1.crumbs) and ants.settle_tree(b1, ws, at(9), set())[1] is None)
+
+print("2b) Práce: mravenci u sušenky")
+ws = new_ws("work")
+todo = task(ws, None, "TODO", 90)
+kurz = task(ws, todo, "Kurz", 22)
+l1, l2 = task(ws, kurz, "Lekce 1", 22), task(ws, kurz, "Lekce 2", 22)
+wf = task(ws, todo, "Workflow", 90)
+imm = task(ws, None, "IMMEDIATE", 90)
+boty = task(ws, imm, "Boty", 5)
+vse = strom(ws)
+seen = set()
+
+
+def novy(parent, title, when):
+    n = task(ws, parent, title)
+    n.meta["_created"] = when.isoformat(timespec="seconds")
+    return n
+
+
+def srovnej(state, when):
+    return ants.settle_tree(state, ws, when, seen)
+
+
+def left(state, when):
+    return ants.ants_left(state.work, when)
+
+
+def karta(state, when, selected=None):
+    return ants.on_card(state, ws, selected, strom(ws), when)
+
+
+def pohled(state, when, selected=None):
+    return ants.build_view(state, ws, karta(state, when, selected), when)
+
+
+v = ants.build_view(S, ws, wf, NOW)
+check("dokud se nezačne, karta nabízí Začít", v.actions == (("start", "Začít"), ("done", "Hotovo"), ("skip", "Jiný"))
+      and v.phase == ants.IDLE and v.line == "" and v.next is None)
+check("na hotovém ani neznámém úkolu začít nejde", ants.start(S, ws, "nic", NOW) is S)
+check("v sekci se začne prvním úkolem z ní", ants.start(S, ws, todo.task_id, NOW).work.task_id == l1.task_id)
+w = ants.start(S, ws, wf.task_id, at(0))
+v = pohled(w, at(0))
+check("začátek: pět mravenců", v.ants == 5 and v.working and v.line == "5 mravenců, další odejde za 5 min"
+      and [a for a, _t in v.actions] == ["bite", "done", "stop"] and v.next == at(1))
+check("každých pět minut bez pokroku jeden odejde", [left(w, at(m)) for m in (4, 5, 9, 10, 24, 25, 90)] == [5, 4, 4, 3, 1, 0, 0])
+check("odpočet je v minutách nahoru", pohled(w, at(6) + timedelta(seconds=10)).line == "4 mravenci, další odejde za 4 min"
+      and pohled(w, at(6) + timedelta(seconds=10)).next == at(7) and pohled(w, at(24)).line == "Poslední mravenec odejde za 1 min"
+      and pohled(w, at(24)).next == at(25))
+v = pohled(w, at(26), boty)
+check("odešli všichni: práce se zastaví a karta jde zase za výběrem", v.phase == ants.GONE and not v.working
+      and v.line == "Mravenci odešli, práce stojí" and v.task_id == boty.task_id and v.actions[0] == ("start", "Začít"))
+check("druhý den už se nepřipomíná", pohled(w, at(0, 1)).phase == ants.IDLE and pohled(w, at(0, 1)).line == "")
+check("nový začátek má zase všechny", left(ants.start(w, ws, wf.task_id, at(30)), at(30)) == 5)
+
+check("karta drží zpracovávaný úkol, i když se vybere jiný", karta(w, at(1), boty) is wf and karta(w, at(1), imm) is wf)
+novy(imm, "Vzpomněl jsem si", at(2))
+s, ev = srovnej(w, at(2))
+check("nový úkol jinde není pokrok", s == w and ev is None)
+done(boty, at(3))
+s, ev = srovnej(s, at(3))
+check("hotový úkol jinde je sousto, ale mravence nevrátí", s.total == 1 and ev == ants.Carried(1) and s.work == w.work)
+
+kus = novy(wf, "Kousek", at(12))
+s, ev = srovnej(s, at(12))
+check("rozdělení zpracovávaného úkolu mravence zdrží", ev == ants.Held() and left(s, at(12)) == 3
+      and pohled(s, at(12)).line == "3 mravenci, další odejde za 8 min")
+check("nikdo se tím nevrátí a odejdou o pět minut později", [left(s, at(m)) for m in (17, 19, 20, 25, 30)] == [3, 3, 2, 1, 0])
+check("na kartě je nový kousek", karta(s, at(12)) is kus and karta(s, at(12), boty) is kus and karta(s, at(12), wf) is wf)
+novy(wf, "Druhý kousek", at(13))
+s2, ev = srovnej(s, at(13))
+check("další rozdělení už nezdrží", s2.work == s.work and ev is None)
+done(kus, at(14))
+s, ev = srovnej(s, at(14))
+check("hotový kousek vrátí všechny", ev == ants.Carried(1, None, 2) and left(s, at(14)) == 5 and left(s, at(19)) == 4)
+check("a hláška to řekne", ants.carried_text(ev, 2) == "Sousto je doma a mravenci jsou zpátky. Do nové komůrky zbývá 8 soust")
+novy(wf, "Třetí kousek", at(20))
+s, ev = srovnej(s, at(20))
+check("po hotové věci rozdělení zase zdrží", ev == ants.Held() and left(s, at(20)) == 4)
+
+p1 = ants.stop(s, at(22))
+v = pohled(p1, at(80), boty)
+check("pauza netrestá", v.phase == ants.PAUSE and v.ants == 4 and v.line == "Pauza, čekají 4 mravenci" and v.next is None
+      and v.actions[0] == ("start", "Pokračovat"))
+p2 = ants.start(p1, ws, wf.task_id, at(80))
+check("po pauze se pokračuje, jak se skončilo", ants.leaving_text(left(s, at(22)), 7) == pohled(s, at(22)).line == pohled(p2, at(80)).line)
+check("zastavit jde jen běžící práci", ants.stop(p1, at(30)) is p1 and ants.stop(S, NOW) is S)
+check("pauza ze včerejška začne nanovo", left(ants.start(p1, ws, wf.task_id, at(0, 1)), at(0, 1)) == 5
+      and pohled(p1, at(0, 1)).phase == ants.IDLE)
+m = ants.start(s, ws, kurz.task_id, at(23))
+check("přechod na jiný úkol mravence nevrátí ani nezdrží", left(m, at(23)) == left(s, at(23)) and m.work.hold == s.work.hold
+      and karta(m, at(23), wf) is kurz)
+done(l1, at(26))
+m, ev = srovnej(m, at(26))
+check("pokrok se počítá na novém úkolu", ev.back == 1 and left(m, at(26)) == 5)
+
+one = ants.start(S, ws, l2.task_id, at(40))
+done(l2, at(52))
+one, ev = srovnej(one, at(52))
+check("po hotovém kousku práce pokračuje u téhož úkolu", ev.back == 2 and one.work.task_id == kurz.task_id
+      and karta(one, at(52), l2) is kurz and pohled(one, at(52), l2).working)
+undone(l2)
+one, _ = srovnej(one, at(53))
+check("undo vrátí na kartu ten kousek", karta(one, at(53), l2) is l2)
+done(l2, at(54))
+one, _ = srovnej(one, at(54))
+done(kurz, at(55))
+one, _ = srovnej(one, at(55))
+v = pohled(one, at(55), kurz)
+check("po celém úkolu mravenci čekají, na čem se bude dál", v.phase == ants.RUN and not v.working and v.ants == 5
+      and v.actions[0] == ("start", "Pokračovat") and ants.pinned(one, ws, at(55)) is None)
+nxt = ants.go_on(one, ws, kurz, strom(ws), at(55) + timedelta(seconds=1))
+check("z karty se pokračuje rovnou dalším", ants.pinned(nxt, ws, at(56)) is karta(one, at(55), kurz)
+      and left(nxt, at(56)) == 5 and ants.go_on(nxt, ws, wf, strom(ws), at(56)) is nxt)
+undone(kurz)
+back, _ = srovnej(nxt, at(56))
+check("undo celého úkolu vrátí práci k němu", ants.pinned(back, ws, at(56)) is kurz)
+done(kurz, at(55))
+
+late = ants.start(S, ws, wf.task_id, at(100))
+done(wf.children[1], at(140))
+late, ev = srovnej(late, at(140))
+check("hotová věc přivede mravence, i když už odešli", ev.back == 5 and ants.phase(late, at(140)) == ants.RUN)
+gone = ants.start(S, ws, wf.task_id, at(200))
+novy(wf, "Pozdě", at(230))
+gone, ev = srovnej(gone, at(230))
+check("rozdělení je zpátky nepřivede", gone.work.hold is None and ants.phase(gone, at(230)) == ants.GONE
+      and not isinstance(ev, ants.Held))
+again = ants.parse_state(yaml.safe_load(yaml.safe_dump(ants.dump_state(s))))
+check("práce se uloží a načte", again == s and s.work.hold is not None and ants.parse_state(ants.dump_state(p1)) == p1
+      and "_work" not in ants.dump_state(S))
+check("poškozená práce nevadí", ants.parse_state({"_work": {"_task": "x", "_fresh": "kdy"}}).work is None
+      and ants.parse_state({"_work": 3}).work is None)
+check("vypnutí hry práci zastaví", ants.MODE.stopped(p2, at(81)).work.off == at(81))
 
 print("3) Dvě zařízení")
 ws = new_ws("sync")
@@ -313,7 +447,7 @@ p = ctl.panel
 check("Mravenci ukážou panel a svoje příkazy", p.isVisible() and win.act["ants.bite"].isVisible()
       and not win.act["game.put"].isVisible() and host.mode_id == "ants")
 check("nic není vybrané: nejvrchnější list stromu", win._current_node is None and p._view.title == "Deep link"
-      and list(p.buttons) == ["bite", "done", "skip"])
+      and list(p.buttons) == ["start", "done", "skip"] and p.goal.full() == "Do nové komůrky zbývá 10 soust")
 p.buttons["skip"].click()
 settle()
 check("Jiný vybere další pod ním", p._view.title == "Zavolat" and win._current_node is node(other)
@@ -327,6 +461,26 @@ check("karta jde za výběrem ve stromu", p._view.title == "Zavolat")
 win.tree.select_path(str(node(todo).path))
 settle()
 check("vybraná sekce = první úkol z ní", p._view.title == "Deep link")
+p.buttons["start"].click()
+settle()
+check("Začít připraví mravence a úkol vybere", p._view.working and p._view.ants == 5 and win._current_node is node(big)
+      and list(p.buttons) == ["bite", "done", "stop"] and p.goal.full() == "5 mravenců, další odejde za 5 min")
+win.tree.select_path(str(node(other).path))
+settle()
+check("při práci karta úkol drží, i když vyberu jiný", p._view.title == "Deep link" and win._current_node is node(other))
+win.act["ants.start"].trigger()
+settle()
+check("Pracovat na tomhle přejde na vybraný", p._view.title == "Zavolat" and p._view.working)
+win.tree.select_path(str(node(big).path))
+win.act["ants.start"].trigger()
+settle()
+w = host.store.state.work
+host.store.save(ants.replace(host.store.state, work=ants.replace(w, fresh=w.fresh - timedelta(minutes=11))))
+ctl._next = datetime.now()
+host.tick()
+check("kresba i text ukážou, že někdo odešel", p._view.ants == 3 and p.scene._view.ants == 3
+      and p.goal.full().startswith("3 mravenci, další odejde za"))
+settle(120)
 
 print("8) Kousnutí")
 dlg = ui.BiteDialog("Deep link", win)
@@ -349,12 +503,13 @@ check("je to skutečný podúkol: vlastní složka a metadata pod úkolem", kid.
       and on_disk["_id"] == kid.task_id and on_disk["_title"] == "Navrhnout tvar" and on_disk["_status"] == "todo")
 check("a nově otevřený prostor ho vidí jako každý jiný",
       [n.title for r in Workspace(root).load() for n in r.iter_descendants()].count("Navrhnout tvar") == 1)
-check("a je na kartě", p._view.task_id == kid.task_id and list(p.buttons) == ["done", "bite", "skip"])
+check("a je na kartě", p._view.task_id == kid.task_id and list(p.buttons) == ["done", "bite", "stop"])
+check("rozdělení mravence zdrželo", win.status.currentMessage() == ants.HELD_TEXT and p._view.ants == 3)
 p.buttons["done"].click()
 settle(200)
 check("hotový kousek = sousto", host.store.state.total == 1 and p._view.today == 1
-      and "Sousto je doma" in win.status.currentMessage())
-check("nabízí se zbytek úkolu", p._view.kind == ants.REST and p.buttons["done"].text() == "Celý je hotový")
+      and "Sousto je doma a mravenci jsou zpátky" in win.status.currentMessage() and p._view.ants == 5)
+check("nabízí se zbytek úkolu", p._view.kind == ants.REST and p.buttons["done"].text() == "Celé hotovo")
 win.act["edit.undo"].trigger()
 settle(100)
 check("undo sousto vezme, na kartě je úkol s otevřeným kouskem", host.store.state.total == 0
@@ -368,6 +523,11 @@ p.buttons["done"].click()
 settle(100)
 check("celý úkol je další sousto a na řadě je nejvrchnější", host.store.state.total == 2
       and node(big).meta["_status"] == "done" and p._view.title == "Zavolat" and win._current_node is node(other))
+check("a práce na něm rovnou pokračuje", p._view.working and p._view.ants == 5)
+p.buttons["stop"].click()
+settle()
+check("Stop práci zastaví", not p._view.working and p.buttons["start"].text() == "Pokračovat"
+      and p.goal.full() == "Pauza, čeká 5 mravenců" and list(p.buttons) == ["start", "done", "skip"])
 win._select_in_view(node(other))
 settle()
 ui.BiteDialog.get = staticmethod(lambda parent, title: "Najít číslo")
@@ -449,7 +609,7 @@ win.filter_panel.set_sort("order", False)
 win._set_view_mode("cards")
 win._focus_task(prvni)
 ui.BiteDialog.get = staticmethod(lambda parent, title: "Kousek z karet")
-p.buttons["bite"].click()
+win.act["ants.bite"].trigger()
 settle()
 check("Bez rušení: kousek se vybere", win.card_view.selected_nodes() == [prvni.children[0]] and p._view.title == "Kousek z karet")
 p.buttons["done"].click()
@@ -475,6 +635,10 @@ box.show()
 settle()
 check("úzký panel je bez kresby a tlačítka se vejdou", not panel.scene.isVisible()
       and max(b.geometry().right() for b in panel.buttons.values()) < 360)
+for kind in ants.WORKING:
+    panel.set_view(ants.replace(p._view, kind=kind, working=True, phase=ants.RUN, ants=5))
+    settle()
+    check(f"i při práci ({kind})", max(b.geometry().right() for b in panel.buttons.values()) < 360)
 box.close()
 wide = win.minimumSizeHint().width()
 host.setVisible(False)

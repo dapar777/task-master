@@ -167,6 +167,9 @@ nikdy je nehlas z místa, kde se stav mění. `seen_done` brání tomu, aby neú
 (synchronizace) vypadal jako vrácený úkol. Dělení úkolu = vždy skutečné podúkoly přes
 `GameController.create_subtasks`. Hra nesmí úkol vybírat sama: pracuje se na tom, který je
 **vybraný** (`GameController.chosen()`), jinak na nejvrchnějším z `shown()` – to, co je právě vidět;
+při práci (Mravenci, `ants.start`) karta drží zpracovávaný úkol a pokrok je jen to, co se stane
+pod ním. Počet mravenců se neukládá, plyne z času (`Work.fresh`), takže pozor na `now` – předává
+se všude jako parametr a panel se překreslí v `AntsView.next` (`GameController.tick`).
 `MainWindow._current_auto` říká, že aktivní úkol označila jen změna filtru. Panel se po změně
 výběru překreslí sám (`_current_node` → `games.refresh_later()`). Kresby Mravenců jsou SVG cesty v `gameui/ants_art.py` (tytéž
 v `AntsArt.kt`), barvy `theme.soil()` a `theme.wood()`.

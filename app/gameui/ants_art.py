@@ -42,6 +42,7 @@ NOTCH_R = 8.5
 NOTCHES = ((43.5, 16.5), (44.5, 33.5), (30.5, 1.5), (2.5, 18.5))   # středy kousnutí na sušence
 ANT_WAIT_X, ANT_HOME_X, ANT_TRAIL_X, ANT_STEP = 66, 290, 226, 36
 ANT_Y, ANT_W, ANT_H = 35, 28, 26
+ANT_QUEUE_STEP = 31                      # při práci čekají u sušenky, první na ANT_WAIT_X
 
 COOKIE = (
     (circle(24, 24, 22), "cookie", "crust", 2),
@@ -56,6 +57,7 @@ ANT = (
     ("M9 14L8 7L12 2L18 3L20 9L17 14Z", "crumb", "crust", 1.3),
     (circle(13, 8, 1.4), "chip", None, 0),
 )
+ANT_BODY = ANT[:4]                       # tentýž bez sousta
 # sousto na svém místě v komůrce, 20 × 20
 CRUMBS = (
     ("M4 8Q2 3 9 1.5T18 6Q20 13 15 17.5T4 16Q1 12 4 8Z",),
@@ -100,6 +102,11 @@ def layers_svg(layers, dx: float = 0, dy: float = 0, scale: float = 1.0) -> str:
         out.append(f'<path d="{d}" {attrs}/>')
     out.append("</g>")
     return "".join(out)
+
+
+def waiting_ant_svg() -> str:
+    """Mravenec bez sousta otočený k sušence (doleva)."""
+    return f'<g transform="translate({ANT_W} 0) scale(-1 1)">{layers_svg(ANT_BODY)}</g>'
 
 
 def slots_svg(filled: int, dx: float, dy: float) -> str:
