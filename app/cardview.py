@@ -575,6 +575,10 @@ class CardView(QScrollArea):
     def current_path(self) -> str | None:
         return self._focus
 
+    def shown_nodes(self) -> list:
+        """Úkoly v pořadí, v jakém stojí karty."""
+        return [self._cards[p].node for p in self._order]
+
     def ensure_selection(self) -> None:
         """Pokud nic není vybráno, vyber první kartu (a vyšle signál výběru)."""
         if self._order and self._focus not in self._cards:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QSettings, QStandardPaths, Qt, QTimer, QUrl
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import appicon, game, icons, mailimport, mnemonics, search, theme, winutil
+from . import appicon, icons, mailimport, mnemonics, search, theme, webeditor, winutil
 from .activitylog import ActivityLogger
 from .cardview import CardView
 from .commandpalette import RECENT_MAX, CommandPalette
@@ -44,7 +44,7 @@ from .constants import (
 )
 from .detailpanel import TaskDetailPanel
 from .filterpanel import FilterPanel
-from .gamepanel import GamePanel, SplitDialog, ask_size, confirm_return
+from .gameui import GameHost
 from .settingsdialog import SettingsDialog
 from .savedfilters import FilterStore, SavedFilter
 from .savedfiltersdialog import SavedFiltersDialog
@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
             self._view_mode = "tree"
         self._activity_logger: ActivityLogger | None = None
         self.__current_node = None
+        self._current_auto = False   # aktivní úkol vybrala změna filtru, ne uživatel
         # úsporné zobrazení karet (Bez rušení): úkoly mimo Probíhá+Ke zpracování
         # jsou nižší. Defaultně zapnuto.
         self._compact_cards = self.settings.value("compact_cards", True, type=bool)
@@ -87,9 +88,6 @@ class MainWindow(QMainWindow):
         self._mnemonics: dict[str, str] = {}  # popisek -> popisek s & (viz _assign_mnemonics)
         self.undo = UndoManager()
         self.act: dict[str, QAction] = {}
-        # herní mód Špalek: stav žije v prostoru (_game.yaml), viz app/game.py
-        self.game_store: game.GameStore | None = None
-        self._game_day = date.today()
 
         # naposledy použitý odklad (předvyplní dialog; výchozí z konstant)
         self._last_snooze = tuple(
@@ -151,6 +149,9 @@ class MainWindow(QMainWindow):
     def _current_node(self, node) -> None:
         prev = self.__current_node
         self.__current_node = node
+        if prev is not node:
+            self._current_auto = False
+            self.games.refresh_later()  # karta hry ukazuje vybraný úkol
         if prev is node or self._activity_logger is None:
             return
         # stejný úkol v nové instanci (po load()) = žádná změna; úkoly bez
@@ -177,6 +178,9 @@ class MainWindow(QMainWindow):
 
         self.tree = TaskTreeWidget()
         self.tree.taskSelected.connect(self._on_task_selected)
+        self.tree.itemClicked.connect(lambda *_: self._picked_by_user())
+        self.tree.itemExpanded.connect(lambda _it: self.games.refresh_later())
+        self.tree.itemCollapsed.connect(lambda _it: self.games.refresh_later())
         self.tree.linkDropped.connect(self._on_link_dropped)
         self.tree.reparentRequested.connect(self._on_reparent)
         self.tree.reorderRequested.connect(self._on_reorder)
@@ -243,14 +247,10 @@ class MainWindow(QMainWindow):
         cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(0)
         cv.addWidget(self._build_header())
-        # Špalek je pod hlavičkou, takže je stejný ve všech třech pohledech
-        self.game_panel = GamePanel()
-        self.game_panel.putRequested.connect(self._game_put)
-        self.game_panel.stepToggled.connect(self._game_step)
-        self.game_panel.splitRequested.connect(self._game_split)
-        self.game_panel.returnRequested.connect(self._game_back)
-        self.game_panel.setVisible(False)
-        cv.addWidget(self.game_panel)
+        # hra je pod hlavičkou, takže je stejná ve všech třech pohledech; stav
+        # žije v prostoru (_game.yaml), režimy viz app/games a app/gameui
+        self.games = GameHost(self)
+        cv.addWidget(self.games)
         cv.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
@@ -530,12 +530,8 @@ class MainWindow(QMainWindow):
         sq = self._make("task.make_sequence", self._make_sequence)
         sq.setAutoRepeat(False)
         self.card_view.addAction(sq)
-        # herní mód Špalek (strom i karty)
-        self._make("game.put", lambda: self._game_put("")).setAutoRepeat(False)
-        self._make("game.split", lambda: self._game_split(""))
-        self._make("game.back", self._game_back)
-        self._make("game.toggle", self._toggle_game, checkable=True)
-        self._sync_game_actions(False)
+        # příkazy herních režimů (viditelné jen u zapnutého)
+        self.games.make_actions()
         # undo (strom i karty; editor má vlastní Ctrl+Z)
         un = self._make("edit.undo", self._undo, target=self.tree)
         un.setAutoRepeat(False)
@@ -602,7 +598,7 @@ class MainWindow(QMainWindow):
         "task.rename": "edit", "task.delete": "trash", "task.flag": "flag_outline",
         "task.toggle_done": "check", "task.block_siblings": "ban",
         "task.make_sequence": "link", "edit.undo": "undo",
-        "game.put": "axe", "game.split": "scissors", "game.back": "reply", "game.toggle": "axe",
+        **GameHost.ICONS,
         "app.open_workspace": "folder", "app.save": "save", "app.refresh": "rotate",
         "app.stats": "chart", "app.command_palette": "command", "app.shortcuts": "keyboard",
         "app.settings": "sliders",
@@ -660,7 +656,7 @@ class MainWindow(QMainWindow):
         self._m_status.aboutToShow.connect(self._fill_status_menu)
         m_task.addAction(self.act["task.block_siblings"])
         m_task.addAction(self.act["task.make_sequence"])
-        for cid in ("game.put", "game.split", "game.back"):
+        for cid in GameHost.COMMANDS:
             m_task.addAction(self.act[cid])
 
         m_view = mb.addMenu("&Zobrazení")
@@ -669,7 +665,7 @@ class MainWindow(QMainWindow):
         m_view.addAction(self.act["view.cycle"])
         m_view.addAction(self.act["view.compact_cards"])
         m_view.addAction(self.act["view.dark_theme"])
-        m_view.addAction(self.act["game.toggle"])
+        self._m_game = self.games.build_menu(m_view)
         m_view.addSeparator()
         for cid in ("view.zoom_in", "view.zoom_out", "view.zoom_reset"):
             m_view.addAction(self.act[cid])
@@ -712,7 +708,7 @@ class MainWindow(QMainWindow):
         "task.copy", "task.cut", "task.paste", "task.paste_text", None,
         "task.rename", "task.delete", None,
         "task.flag", "task.toggle_done", "task.block_siblings", "task.make_sequence",
-        "game.put", None,
+        *GameHost.TREE_COMMANDS, None,
         "edit.undo",
     )
     #: položky kontextového menu karty (Bez rušení)
@@ -721,7 +717,7 @@ class MainWindow(QMainWindow):
         "task.copy", "task.cut", "task.paste", None,
         "task.rename", "task.delete", None,
         "task.flag", "task.toggle_done", "task.block_siblings", "task.make_sequence",
-        "game.put", None,
+        *GameHost.TREE_COMMANDS, None,
         "edit.undo",
     )
     STATUS_MENU_TITLE = "Stav"
@@ -780,8 +776,9 @@ class MainWindow(QMainWindow):
         groups.append(labels(self.TREE_MENU_CIDS) + [self.STATUS_MENU_TITLE])
         groups.append(labels(self.CARD_MENU_CIDS) + [self.STATUS_MENU_TITLE, self.CARD_OPEN_LABEL])
         groups.append(list(STATUSES.values()))
+        groups.append([self._menu_label(a) for a in self._m_game.actions()])
         self._mnemonics = mnemonics.assign(groups)
-        for m in menus:
+        for m in (*menus, self._m_game):
             for a in m.actions():
                 if not a.isSeparator():
                     self._set_menu_label(a, self._mn(self._menu_label(a)))
@@ -922,9 +919,8 @@ class MainWindow(QMainWindow):
         compact = bool(vals.get("compact_cards", self._compact_cards))
         if compact != self._compact_cards:
             self.act["view.compact_cards"].setChecked(compact)  # -> _toggle_compact_cards
-        if self.game_store is not None and "game" in vals:
-            if bool(vals["game"]) != self.game_store.state.on:
-                self.act["game.toggle"].setChecked(bool(vals["game"]))  # -> _toggle_game
+        if "game" in vals:
+            self.games.select(vals["game"] or "")
         snooze = vals.get("snooze")
         if snooze:
             self._set_snooze_default(*snooze)
@@ -937,12 +933,24 @@ class MainWindow(QMainWindow):
         if ws and (self.workspace is None or Path(ws) != Path(self.workspace.root)):
             self.detail.commit()
             self._set_workspace(Path(ws))
+        engine = vals.get("editor_engine")
+        if engine and engine != webeditor.configured_engine(self.settings):
+            self._set_editor_engine(engine)
         if vals.get("clear_palette_recent"):
             self.settings.remove("palette_recent")
         if vals.get("reset_geometry"):
             self.settings.remove("geometry")
             self._skip_geometry_save = True
         self.status.showMessage("Nastavení uloženo", 2000)
+
+    def _set_editor_engine(self, engine: str) -> None:
+        """Volba editoru popisu (QSettings `editor_engine`); editor se staví při startu,
+        proto se změna projeví až po restartu – přepínat ho za běhu by znamenalo znovu
+        registrovat zkratky a menu Editor."""
+        if engine not in dict(webeditor.ENGINES):
+            return
+        self.settings.setValue("editor_engine", engine)
+        self.status.showMessage("Editor popisu se přepne po restartu aplikace", 5000)
 
     def _set_snooze_default(self, d: int, h: int, m: int) -> None:
         """Výchozí interval odkladu (předvyplní dialog); nula se nepamatuje."""
@@ -1175,6 +1183,17 @@ class MainWindow(QMainWindow):
                       icon="mail", checked=(m == cur), keep_open=True)
                     for lbl, m in self.MAIL_INTERVALS]
 
+        def editor_engine_children() -> list[dict]:
+            cur = webeditor.configured_engine(self.settings)
+            return [e("Nastavení", lbl, lambda k=key: self._set_editor_engine(k),
+                      icon="edit", checked=(key == cur), keep_open=True)
+                    for key, lbl in webeditor.ENGINES]
+
+        def game_children() -> list[dict]:
+            return [e("Hra", lbl, lambda i=mode_id: self.games.select(i), icon="cookie",
+                      checked=(mode_id == self.games.mode_id), keep_open=True)
+                    for mode_id, lbl in self.games.choices()]
+
         parent = node.parent if node is not None else None
         entries = [
             # úkol
@@ -1191,7 +1210,7 @@ class MainWindow(QMainWindow):
             a("task.move_up"), a("task.move_down"),
             a("task.copy"), a("task.cut"), a("task.paste"), a("task.paste_text"),
             a("task.block_siblings"), a("task.make_sequence"),
-            a("game.put"), a("game.split"), a("game.back"), a("edit.undo"),
+            *(a(cid) for cid in GameHost.COMMANDS), a("edit.undo"),
             e("Úkol", "Kopírovat název úkolu", lambda: copy(node.title if node else ""), icon="copy"),
             e("Úkol", "Kopírovat cestu k úkolu", lambda: copy(str(node.path) if node else ""), icon="clipboard"),
             e("Úkol", "Otevřít složku úkolu v Průzkumníku", lambda: open_folder(node.path if node else None), icon="folder"),
@@ -1231,9 +1250,11 @@ class MainWindow(QMainWindow):
             a("app.save"), a("app.refresh"), a("mail.import"),
             a("app.stats"),
             # nastavení: jedno okno + přímé přepínání hodnot (téma a zoom jsou v Zobrazení)
-            a("app.settings"), a("game.toggle", category="Nastavení"),
+            a("app.settings"),
+            e("Nastavení", "Hra", children=game_children, icon="cookie"),
             e("Nastavení", "Nastavení: výchozí odklad", children=snooze_default_children, icon="clock"),
             e("Nastavení", "Nastavení: kontrola e-mailu", children=mail_interval_children, icon="mail"),
+            e("Nastavení", "Nastavení: editor popisu", children=editor_engine_children, icon="edit"),
             a("mail.settings"), a("app.shortcuts"),
             e("Aplikace", "Konec", self.close),
         ]
@@ -1400,7 +1421,7 @@ class MainWindow(QMainWindow):
         self._current_node = None
         self.workspace = Workspace(path)
         self._activity_logger = ActivityLogger(self.workspace.root)
-        self.game_store = game.GameStore(self.workspace.root)
+        self.games.set_workspace(self.workspace.root)
         self.detail.resolver = self.workspace.node_by_id
         self.card_view.resolver = self.workspace.node_by_id
         self.tree.resolver = self.workspace.node_by_id
@@ -1532,7 +1553,7 @@ class MainWindow(QMainWindow):
         # automatické (od)blokování podle stavu podúkolů – před vykreslením,
         # ať se změny hned promítnou (idempotentní, když není co měnit)
         self._recompute_auto_blocks()
-        self._settle_game()
+        self.games.settle()
         self.view_segment.set_current(self._view_mode)
         self._place_filter_panel()
         sort_key, sort_desc = self.filter_panel.current_sort()
@@ -1554,7 +1575,7 @@ class MainWindow(QMainWindow):
             self.workspace.all_categories(), self.workspace.all_tags()
         )
         self._update_today_counts()
-        self._refresh_game()
+        self.games.refresh()
 
     def _flat_sequence(self, exclude=None) -> list:
         """Přesně to pořadí, v jakém úkoly stojí v plochém pohledu (seznam/karty).
@@ -1592,6 +1613,27 @@ class MainWindow(QMainWindow):
         """Úsporná (nižší) karta: vše mimo horní skupiny (doběhlé + aktivní)."""
         return MainWindow._group_index(node) > 1
 
+    def _shown_nodes(self) -> list:
+        """Úkoly shora dolů tak, jak jsou právě vidět (strom bez sbalených větví)."""
+        view = self.card_view if self._view_mode == "cards" else self.tree
+        return view.shown_nodes()
+
+    def _picked_by_user(self) -> None:
+        """Klepnutí i na úkol, který už označila změna filtru (výběr se nemění)."""
+        if self._current_auto:
+            self._current_auto = False
+            self.games.refresh_later()
+
+    def _focus_task(self, node) -> None:
+        """Vybere úkol v aktuálním zobrazení; aktivní je vidět i mimo filtr."""
+        self.detail.commit()
+        self._current_node = node
+        self._current_auto = False
+        self._populate()
+        self.detail.load(node)
+        self._select_in_view(node)
+        self._schedule_state_save()
+
     def _on_filter_changed(self) -> None:
         self._populate()
         self._ensure_current_visible()
@@ -1621,6 +1663,7 @@ class MainWindow(QMainWindow):
         visible = [n for n in self.workspace.all_nodes() if match(n)]
         key, desc = self.filter_panel.current_sort()
         self._current_node = sort_nodes(visible, key, desc)[0] if visible else None
+        self._current_auto = True
         self._populate()
         if self._current_node is not None:
             self.detail.load(self._current_node)
@@ -2044,6 +2087,7 @@ class MainWindow(QMainWindow):
         # aktuální úkol a detail (nepřenastavuj výběr, ať se nezruší vícevýběr)
         prev = self._current_node
         self._current_node = node
+        self._picked_by_user()
         self.card_view.setFocus()
         self.detail.load(node)
         self._drop_unpinned(prev, node)
@@ -2162,8 +2206,8 @@ class MainWindow(QMainWindow):
                 + (f" – „{unblocked[0].title}“" if len(unblocked) == 1 else ""),
                 3000,
             )
-        elif status == "done" and self._game_off_block(nodes):
-            self.status.showMessage("Hotovo mimo špalek, polínka se za to nepočítají", 4000)
+        elif status == "done" and (note := self.games.done_note(nodes)):
+            self.status.showMessage(note, 4000)
         # Nahoru skoč jen tehdy, když změna odsunula AKTIVNÍ kartu do nižší
         # skupiny – tehdy pod kurzorem nic smysluplného nezůstane. Když měníš
         # stav jiné karty (nebo se skupina nemění), pohled se nehýbe.
@@ -2668,8 +2712,7 @@ class MainWindow(QMainWindow):
         """
         if not self.workspace:
             return
-        if date.today() != self._game_day:  # přes půlnoc shořelo polínko
-            self._refresh_game()
+        self.games.tick()
         snoozed = [n for n in self.workspace.all_nodes()
                    if n.meta.get("_status") == "snoozed"]
         elapsed_now = {str(n.path) for n in snoozed if n.snooze_elapsed()}
@@ -2728,174 +2771,6 @@ class MainWindow(QMainWindow):
         self._elapsed_paths = getattr(self, "_elapsed_paths", set()) - {str(node.path)}
         self._populate()
         self._select_in_view(node)
-
-    # ------------------------------------------------------------------
-    # Herní mód Špalek (pravidla v app/game.py, kresba v app/gamepanel.py)
-    # ------------------------------------------------------------------
-    def _game_on(self) -> bool:
-        return self.game_store is not None and self.game_store.state.on
-
-    def _game_task(self):
-        """Úkol na špalku (None = prázdný, vypnutá hra nebo zmizelý úkol)."""
-        if not self._game_on():
-            return None
-        node = self.workspace.node_by_id(self.game_store.state.current)
-        return node if node is not None and node.meta.get("_status") != "done" else None
-
-    def _sync_game_actions(self, on: bool) -> None:
-        for cid in ("game.put", "game.split", "game.back"):
-            self.act[cid].setVisible(on)
-        act = self.act["game.toggle"]
-        if act.isChecked() != on:  # stav přišel z prostoru, ne od uživatele
-            act.blockSignals(True)
-            act.setChecked(on)
-            act.blockSignals(False)
-
-    def _settle_game(self) -> None:
-        """Srovná hru se stromem: započítá dokončený úkol, vrátí odvolaný."""
-        if self.game_store is None:
-            return
-        done = self.game_store.settle(self.workspace.node_by_id, date.today())
-        if done is not None:
-            stock = self.game_store.state.stock_on(date.today())
-            self.status.showMessage(game.finished_text(done.logs, stock), 6000)
-
-    def _refresh_game(self) -> None:
-        """Překreslí panel (jen když se něco změnilo) a srovná nabídky."""
-        self._game_day = date.today()
-        on = self._game_on()
-        self._sync_game_actions(on)
-        if on:
-            self.game_panel.set_view(game.build_view(
-                self.game_store.state, self.workspace.roots, self.workspace.node_by_id, datetime.now()))
-        self.game_panel.setVisible(on)
-
-    def _toggle_game(self, on: bool) -> None:
-        if self.game_store is None:
-            return
-        self.game_store.save(game.switched(self.game_store.state, bool(on), date.today()))
-        self._settle_game()
-        self._refresh_game()
-        self.status.showMessage("Špalek: " + ("zapnuto" if on else "vypnuto"), 2000)
-
-    def _game_ready(self) -> bool:
-        if self._game_on():
-            return True
-        self.status.showMessage("Herní mód Špalek je vypnutý (menu Zobrazení)", 4000)
-        return False
-
-    def _game_put(self, task_id: str = "") -> None:
-        """Dá úkol na špalek; velký nebo dlouho ležící se nejdřív naštípe."""
-        if not self._game_ready():
-            return
-        node = self.workspace.node_by_id(task_id) if task_id else self._current_node
-        if node is None:
-            self.status.showMessage("Nejprve vyber úkol", 3000)
-            return
-        busy = self._game_task()
-        if busy is not None:
-            self.status.showMessage(
-                f"Na špalku už je „{busy.title}“. Nejdřív ho dokonči, nebo vrať", 5000)
-            return
-        now = datetime.now()
-        how = game.how_to_put(node, now)
-        if how == game.PUT_DONE:
-            self.status.showMessage("Úkol už je hotový", 3000)
-            return
-        if how == game.PUT_TOO_BIG:
-            self.status.showMessage(
-                f"„{node.title}“ je na špalek moc velký (nedokončených kroků: "
-                f"{len(game.open_steps(node))}). Vyber některý z podúkolů", 6000)
-            return
-        if how == game.PUT_ASK:
-            size = ask_size(self, node.title)
-            if size is None:
-                return
-            how = game.PUT_SPLIT if size == "split" else game.PUT_READY
-            why = ""
-        else:
-            why = f"{game.age_text(node, now)}, takže je nejspíš moc velký."
-        if how == game.PUT_SPLIT:
-            titles = SplitDialog.get(self, node.title, why)
-            if not titles:
-                return
-            self._create_steps(node, titles)
-        self.game_store.save(game.put(self.game_store.state, node.task_id))
-        self._populate()
-        if self._current_node is not None:
-            self._select_in_view(self._current_node)
-
-    def _create_steps(self, node, titles: list[str]) -> None:
-        """Kroky = obyčejné podúkoly, jdou vrátit jedním Ctrl+Z."""
-        self.detail.commit()
-        inherited = self._inherit_defaults(node)
-        ids = []
-        for title in titles:
-            child = self.workspace.create_child_of(node, title)
-            for key in ("priority", "category", "flag"):
-                if key in inherited:
-                    child.meta[f"_{key}"] = inherited[key]
-            child.save_meta()
-            ids.append(child.task_id)
-        self.undo.push_created(ids)
-
-    def _game_split(self, step_id: str = "") -> None:
-        """Rozštípne krok, který se ukázal moc velký (bez id ten právě dělaný)."""
-        if not self._game_ready():
-            return
-        task = self._game_task()
-        if task is None:
-            self.status.showMessage("Špalek je prázdný", 3000)
-            return
-        if step_id:
-            step = self.workspace.node_by_id(step_id)
-        else:
-            step = next(iter(game.open_steps(task)), None if task.children else task)
-        if step is None or step.children or step.meta.get("_status") == "done":
-            self.status.showMessage("Není co štípat, všechny kroky jsou hotové", 3000)
-            return
-        titles = SplitDialog.get(self, step.title, "Tenhle krok je moc velký.")
-        if not titles:
-            return
-        self._create_steps(step, titles)
-        self._populate()
-        if self._current_node is not None:
-            self._select_in_view(self._current_node)
-
-    def _game_step(self, node_id: str, done: bool) -> None:
-        """Odškrtnutí kroku na špalku; poslední krok dokončí celý úkol."""
-        task = self._game_task()
-        node = self.workspace.node_by_id(node_id) if task is not None else None
-        if node is None:
-            self._refresh_game()
-            return
-        if done:
-            self._apply_status_to(game.nodes_to_finish(node, task), "done", confirm=False)
-        else:
-            self._apply_status_to(game.opening_chain(node, task), "todo")
-
-    def _game_back(self) -> None:
-        """Vrátí nedokončený úkol ze špalku (stojí jedno polínko)."""
-        if not self._game_ready():
-            return
-        task = self._game_task()
-        if task is None:
-            self.status.showMessage("Špalek je prázdný", 3000)
-            return
-        today = date.today()
-        if not confirm_return(self, task.title, len(game.open_steps(task)),
-                              self.game_store.state.stock_on(today)):
-            return
-        self.game_store.save(game.given_back(self.game_store.state, today))
-        self._refresh_game()
-
-    def _game_off_block(self, nodes) -> bool:
-        """Dokončuje se něco, co není na špalku ani jeho krok? (pro hlášku)"""
-        if not self._game_on():
-            return False
-        task = self.workspace.node_by_id(self.game_store.state.current)
-        return all(n is not task and not (task is not None and task.is_ancestor_of(n))
-                   for n in nodes)
 
     def _select_in_view(self, node, focus: bool = False) -> None:
         path = str(node.path)
@@ -3224,6 +3099,7 @@ class MainWindow(QMainWindow):
             return
         sel = self._current_node
         sel_path = str(sel.path) if sel else None
+        up_path = str(sel.parent.path) if sel is not None and sel.parent is not None else None
         self.detail.discard()
         self.detail.load(None)
         self._current_node = None
@@ -3237,6 +3113,9 @@ class MainWindow(QMainWindow):
         self._populate()
         if sel_path:
             self._select_path_in_view(sel_path)
+        if self._current_node is None and up_path:
+            # vrácením zmizel právě vybraný úkol (třeba nový podúkol) -> nadřazený
+            self._select_path_in_view(up_path)
         self.status.showMessage("Vráceno zpět", 1500)
 
     def _toggle_done(self) -> None:

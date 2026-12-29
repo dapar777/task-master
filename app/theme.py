@@ -133,6 +133,37 @@ WOOD = {
     "dark": Wood(bark="#8a5d3b", body="#a8743a", face="#f0ddb4", ring="#a8743a",
                  steel=BASE1, edge=BASE00),
 }
+
+
+@dataclass(frozen=True)
+class Soil:
+    """Barvy kresby herního módu Mravenci (`gameui/ants_art.py` na ně odkazuje jménem)."""
+    sky: str
+    soil: str       # hlína v řezu
+    mound: str      # kopeček nad ní
+    cave: str       # chodby a komůrky
+    dash: str       # prázdné místo na sousto
+    ant: str
+    crumb: str      # sousto
+    cookie: str     # sušenka = úkol
+    crust: str      # její obrys
+    chip: str       # čokoláda
+    # nálezy
+    gold: str = "#e0b23a"
+    orange: str = "#d99a4a"
+    brown: str = "#a8743a"
+    teal: str = "#2aa198"
+    teal_dark: str = "#12655f"
+    violet: str = "#6c71c4"
+    cream: str = "#eee8d5"
+    silver: str = "#93a1a1"
+
+
+_COOKIE = dict(dash="#a98258", crumb="#e5b56c", cookie="#d9a45b", crust="#8a5a2b", chip="#5b3a22")
+SOIL = {
+    "light": Soil(sky="#e3eee9", soil="#d3b680", mound="#c09f66", cave="#4a2e1a", ant="#3a2214", **_COOKIE),
+    "dark": Soil(sky="#0f4654", soil="#5a4230", mound="#6d523d", cave="#22150c", ant="#f0ddb4", **_COOKIE),
+}
 _style_set = False
 _current = LIGHT
 
@@ -143,6 +174,10 @@ def current() -> Tokens:
 
 def wood() -> Wood:
     return WOOD[_current.name]
+
+
+def soil() -> Soil:
+    return SOIL[_current.name]
 
 
 def is_dark() -> bool:

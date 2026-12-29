@@ -27,6 +27,7 @@ from PySide6.QtCore import QEvent, QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -46,7 +47,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import game, icons, search, theme
+from . import games, icons, search, theme
+from . import webeditor
 from .constants import SNOOZE_MAX_DAYS
 from .maildialog import MailSettingsForm
 from .shortcutdialog import ShortcutEditor
@@ -59,7 +61,7 @@ SECTIONS = (
     ("workspace", "Prostor", "folder"),
     ("snooze", "Odklad", "clock"),
     ("mail", "E-mail", "mail"),
-    ("game", "Hra", "axe"),
+    ("game", "Hra", "cookie"),
     ("shortcuts", "Zkratky", "keyboard"),
     ("other", "Ostatní", "sliders"),
 )
@@ -242,6 +244,19 @@ class SettingsDialog(QDialog):
         self.theme_seg.set_current("dark" if theme.is_dark() else "light")
         form.addRow("Téma:", self.theme_seg)
 
+        # editor popisu: Milkdown ve WebEngine (sdílený s Androidem) / původní QTextEdit
+        self.editor_seg = SegmentedControl()
+        for key, label in webeditor.ENGINES:
+            self.editor_seg.add(key, label, "edit" if key == webeditor.ENGINE_MILKDOWN else "doc")
+        self.editor_seg.set_current(webeditor.configured_engine(win.settings))
+        form.addRow("Editor popisu:", self.editor_seg)
+        editor_hint = QLabel("Změna editoru se projeví po restartu aplikace."
+                             + ("" if webeditor.webengine_available()
+                                else " QtWebEngine není nainstalovaný (PySide6-Addons) – použije se Qt editor."))
+        editor_hint.setObjectName("hint")
+        editor_hint.setWordWrap(True)
+        form.addRow("", editor_hint)
+
         # zoom
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(ZOOM_MIN_PCT, ZOOM_MAX_PCT)
@@ -279,6 +294,7 @@ class SettingsDialog(QDialog):
                        "zoom zvětšuje písma, ikony i rozměry najednou.", body)
         self._index_form("appearance", form, {
             "Téma:": "světlé tmavé barvy noční režim",
+            "Editor popisu:": "milkdown wysiwyg markdown web qtextedit editor těla webengine",
             "Zoom celého UI:": "velikost písma měřítko zvětšit zmenšit lupa",
             "Karty:": "bez rušení úsporné kompaktní karty",
         })
@@ -400,26 +416,38 @@ class SettingsDialog(QDialog):
         self._entries.append(("mail", "otestovat připojení test", [self.mail_form.test_btn]))
 
     def _build_game(self) -> None:
-        store = getattr(self.win, "game_store", None)
+        host = self.win.games
         body = QWidget()
         form = QFormLayout(body)
         form.setContentsMargins(0, 0, 0, 0)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.game_check = QCheckBox("Špalek: jeden úkol, malé kroky, nic rozdělaného")
-        self.game_check.setChecked(bool(store is not None and store.state.on))
-        self.game_check.setEnabled(store is not None)
-        form.addRow("Herní mód:", self.game_check)
-        rules = QLabel("<ol style='margin-left:-20px'>"
-                       + "".join(f"<li style='margin-bottom:6px'>{r}</li>" for r in game.RULES) + "</ol>")
-        rules.setTextFormat(Qt.TextFormat.RichText)
-        rules.setWordWrap(True)
-        form.addRow("Pravidla:", rules)
-        self._add_page("game", "Herní mód",
-                       "Platí pro celý prostor, tedy i na telefonu. Kroky jsou obyčejné podúkoly, "
-                       "po vypnutí zůstanou, jak jsou, a zásoba polínek počká.", body)
+        self.game_combo = QComboBox()
+        for mode_id, name in host.choices():
+            self.game_combo.addItem(name, mode_id)
+        self.game_combo.setCurrentIndex(max(0, self.game_combo.findData(host.mode_id)))
+        form.addRow("Hra:", self.game_combo)
+        self.game_rules = QLabel("")
+        self.game_rules.setTextFormat(Qt.TextFormat.RichText)
+        self.game_rules.setWordWrap(True)
+        form.addRow("Pravidla:", self.game_rules)
+        self.game_combo.currentIndexChanged.connect(lambda _i: self._show_game_rules())
+        self._show_game_rules()
+        self._add_page("game", "Hra",
+                       "Platí pro celý prostor, tedy i na telefonu. Po vypnutí zůstanou úkoly "
+                       "i podúkoly, jak jsou, a stav hry počká.", body)
         self._index_form("game", form, {
-            "Herní mód:": "hra gamifikace špalek polínka zapnout vypnout",
+            "Hra:": "herní režim mód gamifikace zapnout vypnout "
+                    + " ".join(m.name for m in games.MODES) + " mraveniště sousto polínka",
         })
+
+    def _show_game_rules(self) -> None:
+        mode = games.BY_ID.get(self.game_combo.currentData())
+        if mode is None:
+            text = "".join(f"<p style='margin-top:0'><b>{m.name}</b>: {m.summary}</p>" for m in games.MODES)
+        else:
+            text = ("<ol style='margin-left:-20px'>"
+                    + "".join(f"<li style='margin-bottom:6px'>{r}</li>" for r in mode.rules) + "</ol>")
+        self.game_rules.setText(text)
 
     def _build_shortcuts(self) -> None:
         self.shortcut_editor = ShortcutEditor(self.win.shortcuts)
@@ -576,11 +604,12 @@ class SettingsDialog(QDialog):
         """Hodnoty z formuláře; aplikuje `MainWindow._apply_settings`."""
         return {
             "theme": self.theme_seg.current() or "light",
+            "editor_engine": self.editor_seg.current() or webeditor.DEFAULT_ENGINE,
             "zoom": self.zoom_slider.value() / 100.0,
             "compact_cards": self.compact_check.isChecked(),
             "snooze": self.snooze_parts(),
             "mail": self.mail_form.values(),
-            "game": self.game_check.isChecked(),
+            "game": self.game_combo.currentData(),
             "workspace": self._workspace_path,
             "clear_palette_recent": self.clear_recent_check.isChecked(),
             "reset_geometry": self.reset_geometry_check.isChecked(),

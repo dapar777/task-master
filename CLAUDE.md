@@ -126,6 +126,20 @@ v `_apply_settings` + položka v paletě** (kategorie *Nastavení*, `keep_open=T
 vlastnost `searchHit` (QSS v `theme.py`), Enter/Esc v poli obsluhuje `eventFilter`
 (Enter by jinak stiskl výchozí Uložit). Testy: `tests/test_settings.py`.
 
+**Editor popisu** – `app/webeditor.py` (`MilkdownEditor`, QtWebEngine + bundle `app/webeditor/index.html`
+ze zdrojů `webeditor/`, build `npm run build`) a původní `app/editor.py` (`MarkdownEditor`, QTextEdit)
+mají **shodné rozhraní** (`contentChanged`, `command_actions` s cid `fmt.*`/`view.toggle_source`,
+`source_action`, `edit`, `set_markdown`/`to_markdown`/`clear`/`retheme`); vybírá `create_editor()` podle
+QSettings `editor_engine` s fallbackem na Qt, když WebEngine chybí. Most: Python → stránka
+`runJavaScript("window.TM...")`, stránka → Python QWebChannel objekt `TMHost` (`onReady`, `onChange(md)`,
+`onHeight(px)`, `onFocus(b)`, `onCaret(top, bottom)`, `onPopup(top, bottom)` – geometrie pro hostitele bez vlastního
+rolování; Qt je ignoruje, Android podle nich řídí výšku WebView a rolování nad klávesnicí);
+`to_markdown()` je synchronní díky zrcadlu `_md` plněnému z `onChange`. Barvy do stránky jdou výhradně
+z `theme.py` přes `theme_vars()` (CSS proměnné `--crepe-*`, zoom přes `--tm-font-size`). WebEngine se musí
+importovat **před** `QApplication` (main.py, testy) a `AA_ShareOpenGLContexts` nastavit. Stejný bundle
+a rozhraní `window.TM`/`TMHost` používá Android (WebView) – změna rozhraní = obě strany.
+`tests/test_webeditor.py` (bez WebEngine se přeskočí).
+
 **`app/undo.py`** – hybridní undo: levné záznamy (`fields`, `created`, `moved`,
 `deleted`) místo kopie workspace; `snapshot` je jen fallback. Před operací,
 která mění metadata více uzlů, ulož je přes `undo.push_fields(...)`.
@@ -146,13 +160,24 @@ tučné). Heslo je ve Správci pověření (pywin32 `win32cred`, fallback QSetti
 testy používají `MailSettings.load/save(..., secure=False)` a místo sítě
 monkeypatchují `mailimport.fetch_unseen` (vzor `tests/test_mail_import.py`).
 
-**Herní mód Špalek** – `app/game.py` je čistá logika bez Qt a **musí se chovat stejně jako
-`data/Game.kt`** na Androidu (tytéž scénáře testují `tests/test_game.py` a `GameTest.kt`).
-Stav je v `_game.yaml` v kořeni prostoru, ne v `_state.yaml`: Android svou kopii `_state.yaml`
-na Disk jen posílá, hru by přepisoval starým obsahem. Dokončení a undo se poznají ze stromu
-(`settle_tree` v `_populate`), nikdy je nehlas z místa, kde se stav mění. `seen_done` brání
-tomu, aby neúplně načtený strom (synchronizace) vypadal jako vrácený úkol. Kreslí
-`app/gamepanel.py` z `GameView`; barvy dřeva jsou `theme.wood()`.
+**Hry** – pravidla jsou v `app/games` (čistá logika bez Qt: `base.GameMode`, `ants.py`, `block.py`,
+seznam `MODES`), panely, dialogy a příkazy v `app/gameui` (`GameController`, seznam `CONTROLLERS`).
+`MainWindow` zná jen `self.games` (`GameHost`) – nic konkrétní hry do něj nepatří. Pravidla se
+**musí chovat stejně jako `data/Ants.kt` a `data/Block.kt`** na Androidu (tytéž scénáře testují
+`tests/test_ants.py` + `AntsTest.kt`/`GameYamlTest.kt` a `tests/test_game.py` + `BlockTest.kt`).
+Stav je v `_game.yaml` v kořeni prostoru (`GameStore`; `_mode` + oddíl na režim, neznámé oddíly
+se zachovávají), ne v `_state.yaml`: Android svou kopii `_state.yaml` na Disk jen posílá, hru by
+přepisoval starým obsahem. Dokončení a undo se poznají ze stromu (`GameHost.settle` v `_populate`),
+nikdy je nehlas z místa, kde se stav mění. `seen_done` brání tomu, aby neúplně načtený strom
+(synchronizace) vypadal jako vrácený úkol. Dělení úkolu = vždy skutečné podúkoly přes
+`GameController.create_subtasks`. Hra nesmí úkol vybírat sama: pracuje se na tom, který je
+**vybraný** (`GameController.chosen()`), jinak na nejvrchnějším z `shown()` – to, co je právě vidět;
+při práci (Mravenci, `ants.start`) karta drží zpracovávaný úkol a pokrok je jen to, co se stane
+pod ním. Počet mravenců se neukládá, plyne z času (`Work.fresh`), takže pozor na `now` – předává
+se všude jako parametr a panel se překreslí v `AntsView.next` (`GameController.tick`).
+`MainWindow._current_auto` říká, že aktivní úkol označila jen změna filtru. Panel se po změně
+výběru překreslí sám (`_current_node` → `games.refresh_later()`). Kresby Mravenců jsou SVG cesty v `gameui/ants_art.py` (tytéž
+v `AntsArt.kt`), barvy `theme.soil()` a `theme.wood()`.
 
 **Ikona a hlavní panel** – ikona je ze sady Terakota (`assets/icons/task-master-{light,dark}.ico`,
 `app/appicon.py`). Python z Microsoft Store je MSIX balíček a Windows v hlavním panelu ukazuje

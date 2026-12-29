@@ -557,6 +557,22 @@ class TaskTreeWidget(QTreeWidget):
             walk(self.topLevelItem(i))
         return out
 
+    def shown_nodes(self) -> list[TaskNode]:
+        """Úkoly shora dolů, které jdou opravdu vidět (bez těch pod sbalenou větví)."""
+        out = []
+
+        def walk(item):
+            n = item.data(0, NODE_ROLE)
+            if n is not None:
+                out.append(n)
+            if item.isExpanded():
+                for i in range(item.childCount()):
+                    walk(item.child(i))
+
+        for i in range(self.topLevelItemCount()):
+            walk(self.topLevelItem(i))
+        return out
+
     def _expand_ancestors(self, item) -> None:
         p = item.parent()
         while p is not None:

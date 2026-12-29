@@ -1,10 +1,12 @@
-"""Panel herního módu „Špalek“ (nad stromem i kartami) a jeho dialogy.
+"""Panel režimu „Špalek“ (nad stromem i kartami) a jeho dialogy.
 
-Panel jen kreslí `game.GameView` a posílá signály; pravidla jsou v `app/game.py`,
-změny úkolů dělá `MainWindow`.
+Panel jen kreslí `BlockView` a posílá signály; pravidla jsou v `app/games/block.py`,
+změny úkolů dělá `BlockController`.
 """
 
 from __future__ import annotations
+
+from datetime import datetime
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
@@ -18,46 +20,17 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from . import game, theme
-from .widgets import PrimaryButton
+from .. import theme
+from ..games import block as game
+from ..widgets import PrimaryButton
+from .base import ElideLabel, GameController, link_button
 
 
-class ElideLabel(QLabel):
-    """Jednořádkový popisek, který se zkrátí třemi tečkami (nezamyká šířku okna)."""
-
-    def __init__(self, text: str = "", parent=None):
-        super().__init__(parent)
-        self._full = ""
-        self.setTextFormat(Qt.TextFormat.PlainText)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.set_full(text)
-
-    def set_full(self, text: str) -> None:
-        self._full = text
-        self._elide()
-
-    def full(self) -> str:
-        return self._full
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._elide()
-
-    def _elide(self) -> None:
-        short = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight,
-                                              max(0, self.width()))
-        if short != self.text():
-            self.setText(short)
-        self.setToolTip(self._full if short != self._full else "")
-
-
-class GameScene(QWidget):
+class BlockScene(QWidget):
     """Kresba: špalek (se sekerou, nebo s poleny nedokončených kroků) a hranice.
 
     Hotové kroky rozdělaného úkolu leží u hranice jen čárkovaně – započítají se,
@@ -69,14 +42,14 @@ class GameScene(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._view = game.GameView(0)
+        self._view = game.BlockView(0)
         self.retheme()
 
     def retheme(self) -> None:
         self.setFixedSize(theme.px(self.WIDTH), theme.px(self.HEIGHT))
         self.update()
 
-    def set_view(self, view: game.GameView) -> None:
+    def set_view(self, view: game.BlockView) -> None:
         self._view = view
         self.setAccessibleName(
             f"{game.stock_text(view.stock)}, "
@@ -151,15 +124,7 @@ class GameScene(QWidget):
                 p.drawEllipse(r)
 
 
-def _link(text: str) -> QToolButton:
-    b = QToolButton()
-    b.setText(text)
-    b.setProperty("link", "true")
-    b.setCursor(Qt.CursorShape.PointingHandCursor)
-    return b
-
-
-class GamePanel(QFrame):
+class BlockPanel(QFrame):
     """Špalek: co se právě dělá, kroky k odškrtnutí a zásoba polínek."""
 
     putRequested = Signal(str)          # _id úkolu ("" = právě vybraný)
@@ -172,10 +137,10 @@ class GamePanel(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("gamePanel")
-        self._view: game.GameView | None = None
+        self._view: game.BlockView | None = None
         self._layout = QHBoxLayout(self)
 
-        self.scene = GameScene()
+        self.scene = BlockScene()
         self.stock_label = QLabel("")
         self.stock_label.setObjectName("gameStock")
         self.pending_label = QLabel("")
@@ -245,7 +210,7 @@ class GamePanel(QFrame):
         self._apply_width()
 
     # ----- obsah -----
-    def set_view(self, view: game.GameView) -> None:
+    def set_view(self, view: game.BlockView) -> None:
         if view == self._view:
             return
         self._view = view
@@ -270,7 +235,7 @@ class GamePanel(QFrame):
                 w.hide()
                 w.deleteLater()
 
-    def _fill_empty(self, view: game.GameView) -> None:
+    def _fill_empty(self, view: game.BlockView) -> None:
         if view.hint_id:
             text = f"Nejdéle čeká: {view.hint_title}"
         else:
@@ -291,7 +256,7 @@ class GamePanel(QFrame):
         rl.addStretch(1)
         self.body_layout.addWidget(row)
 
-    def _fill_steps(self, view: game.GameView) -> None:
+    def _fill_steps(self, view: game.BlockView) -> None:
         if view.before:
             self._note(f"Hotovo předtím: {game.steps_text(view.before)}")
         for s in view.rows:
@@ -315,7 +280,7 @@ class GamePanel(QFrame):
                 label.setObjectName("hint")
             rl.addWidget(label, 1)
             if s.now and not (s.whole and view.pending):
-                split = _link("Rozštípnout")
+                split = link_button("Rozštípnout")
                 split.setToolTip("Krok je moc velký: rozdělit ho na menší")
                 split.clicked.connect(lambda _=False, i=s.task_id: self.splitRequested.emit(i))
                 rl.addWidget(split)
@@ -423,3 +388,116 @@ def confirm_return(parent, title: str, remaining: int, stock: int) -> bool:
     box.setDefaultButton(keep)
     box.exec()
     return box.clickedButton() is back
+
+
+# ----------------------------------------------------------------------------
+# Příkazy
+# ----------------------------------------------------------------------------
+class BlockController(GameController):
+    mode = game.MODE
+    COMMANDS = {"game.put": "put", "game.split": "split", "game.back": "give_back"}
+    TREE_COMMANDS = ("game.put",)
+    ICONS = {"game.put": "axe", "game.split": "scissors", "game.back": "reply"}
+
+    def build_panel(self) -> BlockPanel:
+        panel = BlockPanel()
+        panel.putRequested.connect(self.put)
+        panel.stepToggled.connect(self.step)
+        panel.splitRequested.connect(self.split)
+        panel.returnRequested.connect(self.give_back)
+        return panel
+
+    def refresh(self) -> None:
+        ws = self.win.workspace
+        self.panel.set_view(game.build_view(self.state, ws.roots, ws.node_by_id, datetime.now()))
+
+    def on_event(self, event, startup: bool) -> None:
+        stock = self.state.stock_on(datetime.now().date())
+        self.say(game.finished_text(event.logs, stock), 6000)
+
+    def done_note(self, nodes) -> str:
+        """Dokončuje se něco, co není na špalku ani jeho krok?"""
+        task = self.win.workspace.node_by_id(self.state.current)
+        off = all(n is not task and not (task is not None and task.is_ancestor_of(n)) for n in nodes)
+        return "Hotovo mimo špalek, polínka se za to nepočítají" if off else ""
+
+    def task(self):
+        """Úkol na špalku (None = prázdný nebo zmizelý úkol)."""
+        node = self.win.workspace.node_by_id(self.state.current)
+        return node if node is not None and node.meta.get("_status") != "done" else None
+
+    def put(self, task_id: str = "") -> None:
+        """Dá úkol na špalek; velký nebo dlouho ležící se nejdřív naštípe."""
+        node = self.node_or_current(task_id)
+        if node is None:
+            return
+        busy = self.task()
+        if busy is not None:
+            self.say(f"Na špalku už je „{busy.title}“. Nejdřív ho dokonči, nebo vrať", 5000)
+            return
+        now = datetime.now()
+        how = game.how_to_put(node, now)
+        if how == game.PUT_DONE:
+            self.say("Úkol už je hotový", 3000)
+            return
+        if how == game.PUT_TOO_BIG:
+            self.say(f"„{node.title}“ je na špalek moc velký (nedokončených kroků: "
+                     f"{len(game.open_steps(node))}). Vyber některý z podúkolů", 6000)
+            return
+        if how == game.PUT_ASK:
+            size = ask_size(self.win, node.title)
+            if size is None:
+                return
+            how = game.PUT_SPLIT if size == "split" else game.PUT_READY
+            why = ""
+        else:
+            why = f"{game.age_text(node, now)}, takže je nejspíš moc velký."
+        if how == game.PUT_SPLIT:
+            titles = SplitDialog.get(self.win, node.title, why)
+            if not titles:
+                return
+            self.create_subtasks(node, titles)
+        self.save(game.put(self.state, node.task_id))
+        self.repopulate()
+
+    def split(self, step_id: str = "") -> None:
+        """Rozštípne krok, který se ukázal moc velký (bez id ten právě dělaný)."""
+        task = self.task()
+        if task is None:
+            self.say("Špalek je prázdný", 3000)
+            return
+        if step_id:
+            step = self.win.workspace.node_by_id(step_id)
+        else:
+            step = next(iter(game.open_steps(task)), None if task.children else task)
+        if step is None or step.children or step.meta.get("_status") == "done":
+            self.say("Není co štípat, všechny kroky jsou hotové", 3000)
+            return
+        titles = SplitDialog.get(self.win, step.title, "Tenhle krok je moc velký.")
+        if not titles:
+            return
+        self.create_subtasks(step, titles)
+        self.repopulate()
+
+    def step(self, node_id: str, done: bool) -> None:
+        """Odškrtnutí kroku na špalku; poslední krok dokončí celý úkol."""
+        task = self.task()
+        node = self.win.workspace.node_by_id(node_id) if task is not None else None
+        if node is None:
+            self.refresh()
+        elif done:
+            self.finish(game.nodes_to_finish(node, task))
+        else:
+            self.win._apply_status_to(game.opening_chain(node, task), "todo")
+
+    def give_back(self) -> None:
+        """Vrátí nedokončený úkol ze špalku (stojí jedno polínko)."""
+        task = self.task()
+        if task is None:
+            self.say("Špalek je prázdný", 3000)
+            return
+        today = datetime.now().date()
+        if not confirm_return(self.win, task.title, len(game.open_steps(task)), self.state.stock_on(today)):
+            return
+        self.save(game.given_back(self.state, today))
+        self.refresh()

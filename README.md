@@ -65,7 +65,7 @@ Desktopový **hierarchický task manager** pro Windows (Python + PySide6) s **WY
 - 📅 **Dnešní počty na spodní liště** – průběžně zobrazuje počet **dnes vytvořených** (`+N`) a **dnes dokončených** (`✓N`) úkolů.
 - 💾 **Perzistence stavu** – aktivní úkol, filtr a zobrazení se ukládají do `workspace/_state.yaml` a obnoví po startu.
 - ⌨️ **Plně ovladatelné klávesnicí** s **konfigurovatelnými zkratkami**.
-- 🪓 **Herní mód Špalek** (menu *Zobrazení*, *Nastavení → Hra*, **defaultně vypnuto**) – jeden úkol, malé kroky, nic rozdělaného. Viz [Herní mód Špalek](#herní-mód-špalek).
+- 🐜 **Hry** (menu *Zobrazení → Hra*, **defaultně vypnuto**) – volitelné režimy, které lákají dokončovat: *Mravenci* (každý dokončený úkol se počítá, z velkého si ukousneš kousek) a přísnější *Špalek*. Viz [Hry](#hry).
 - ⚙️ **Jedno okno Nastavení** (`Ctrl+,`, menu *Nastavení*) se sekcemi *Vzhled, Prostor, Odklad, E-mail, Hra, Zkratky, Ostatní* a **hledáním** (`Ctrl+F`) napříč všemi volbami; téma, zoom, výchozí odklad i interval kontroly e-mailu jdou přepínat i **z příkazové palety** (kategorie *Nastavení*).
 
 ## Vzhled
@@ -101,7 +101,7 @@ v [`app/theme.py`](app/theme.py); ikony jsou kreslené (`app/icons.py`), ne emoj
 ```
 workspace/
 ├── _state.yaml             # uložený stav UI (aktivní úkol, filtr, zobrazení)
-├── _game.yaml              # herní mód Špalek (jen když se někdy zapnul)
+├── _game.yaml              # stav her (jen když se někdy zapnuly)
 └── task1/
     ├── task1.md            # tělo úkolu (markdown)
     ├── task1.yaml          # metadata (klíče s podtržítkem)
@@ -162,6 +162,26 @@ Jiný pracovní prostor zvolíš přes menu **Soubor → Otevřít prostor…** 
 > odpojený Google Drive) okno neshodí – nabídne jiný prostor, jinak otevře výchozí místní a
 > uloženou cestu nechá pro příští start. Podrobný výpis dá `python main.py` z konzole.
 
+## Editor popisu (Milkdown)
+
+Popis úkolu jde psát ve dvou editorech, volba je v *Nastavení › Vzhled › Editor popisu*
+(i v paletě *Nastavení: editor popisu*; projeví se po restartu):
+
+- **Milkdown** (výchozí) – WYSIWYG editor markdownu ([Milkdown Crepe](https://milkdown.dev)) běžící
+  v QtWebEngine. Lišta, menu *Editor* i zkratky `fmt.*` jsou stejné jako dřív; navíc umí tabulky,
+  lomítkové menu (`/`) a plovoucí lištu nad výběrem. Markdown se neztrácí při round-tripu
+  (QTextEdit nezná tabulky ani vnořené seznamy). Stejný bundle používá Android klient.
+- **Qt** – původní editor nad `QTextEdit`; použije se automaticky, když QtWebEngine chybí.
+
+QtWebEngine je v balíku `PySide6-Addons` (`pip install -r requirements.txt`). Na Windows s Pythonem
+ze Storu instalace padá na limit 260 znaků v cestě – povol dlouhé cesty (`LongPathsEnabled=1`
+v `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`, jako správce) a instalaci zopakuj.
+
+Webová část je ve `webeditor/` (Vite + TypeScript): `npm install && npm run build` vyrobí jeden
+soubor `app/webeditor/index.html` (je v repu, aby aplikace běžela bez Node). Rozhraní stránky
+`window.TM` (`setMarkdown`, `getMarkdown`, `exec('fmt.*')`, `setTheme`) a události `TMHost.onChange`
+jsou společné pro Qt (QWebChannel) i Android (WebView).
+
 ## Ovládání
 
 Příkazy jsou v **horním menu**, v **kontextovém menu** (pravé tlačítko ve stromu),
@@ -205,7 +225,9 @@ písmeno), ve stromu se pohybuješ šipkami, `Enter` skočí z úkolu do editoru
 | `Ctrl+Z` | Vrátit zpět (undo) | fokus na stromu / kartách |
 | `Ctrl+Enter` | Přepnout hotovo | fokus na stromu / kartách |
 | `Ctrl+Shift+B` | Zablokovat sourozence (i s podúkoly) | kdekoli |
-| `Ctrl+Shift+K` | Dát vybraný úkol na špalek (jen se zapnutým herním módem) | kdekoli |
+| `Ctrl+Shift+J` | Pracovat na vybraném úkolu (jen hra Mravenci) | kdekoli |
+| `Ctrl+Shift+U` | Ukousnout kousek z vybraného úkolu (jen hra Mravenci) | kdekoli |
+| `Ctrl+Shift+K` | Dát vybraný úkol na špalek (jen hra Špalek) | kdekoli |
 | `Ctrl+S` / `F5` | Uložit / obnovit | kdekoli |
 | `Ctrl+O` | Otevřít prostor | kdekoli |
 | `Ctrl+Shift+M` | Načíst úkoly z e-mailu (sekce `_INBOX`) | kdekoli |
@@ -246,7 +268,7 @@ Menu **Nastavení → Nastavení…** (`Ctrl+,`) otevře **jedno okno** se sekce
 | **Prostor** | cesta k pracovnímu prostoru (*Změnit…*, *Otevřít v Průzkumníku*) |
 | **Odklad** | výchozí interval, který předvyplní dialog *Čekat do…* |
 | **E-mail** | IMAP schránka, složka, interval automatické kontroly, *Otestovat připojení* (viz [Úkoly z e-mailu](#úkoly-z-e-mailu)) |
-| **Hra** | zapnutí herního módu Špalek a jeho pravidla |
+| **Hra** | výběr herního režimu a jeho pravidla |
 | **Zkratky** | klávesové zkratky všech příkazů (viz níže) |
 | **Ostatní** | údržba (vymazat *naposledy použité* v paletě, zapomenout polohu okna) a přehled, kde se co ukládá |
 
@@ -311,39 +333,96 @@ ukládá do **Správce pověření Windows** (položka `TaskMaster/mail`), ostat
 do nastavení aplikace. Ve schránce na Seznamu musí být IMAP povolený
 (Nastavení → Přístup z jiných aplikací).
 
-## Herní mód Špalek
+## Hry
 
-Nutí dokončovat rozdělané a dělit velké úkoly na kroky, které se dají dodělat. Zapíná se
-v menu *Zobrazení*, v *Nastavení → Hra* nebo z palety; platí pro celý prostor, tedy i pro
-Android. Panel pod hlavičkou je stejný ve všech zobrazeních.
+Volitelné herní režimy, které mají pomoct úkoly opravdu dokončovat. Zapnutý je vždy nejvýš
+jeden; vybírá se v menu *Zobrazení → Hra*, v *Nastavení → Hra* nebo z palety a platí pro celý
+prostor, tedy i pro Android. Panel pod hlavičkou je stejný ve všech zobrazeních.
+
+Dokončení se pozná **ze stromu**, takže platí i ze zaškrtávátka, z detailu, z telefonu nebo
+přes MCP, a `Ctrl+Z` ho zase vezme. Dělení úkolu vždy zakládá **skutečné podúkoly**, které po
+vypnutí hry zůstanou.
+
+### Mravenci
+
+Úkol je sušenka: celou ji mravenci neunesou, kousek ano.
+
+1. **Každý dokončený úkol i podúkol je jedno sousto.** Je jedno, který a kde se odškrtne.
+2. **Když teď nejde dokončit nic celé, ukousne se kousek** (`Ctrl+Shift+U` nebo tlačítko na
+   panelu): jedna věc, která jde udělat hned, napsaná nebo vybraná z nápadů. Vznikne z ní
+   podúkol a zbytek úkolu počká. Kousek, který je pořád moc velký, jde ukousnout dál.
+3. **Deset soust je nová komůrka a v ní nález.** Nic se neztrácí, ani po pauze. Kliknutím na
+   kresbu se otevře mraveniště se seznamem toho, co v které komůrce leží.
+
+**Práce se začíná a zastavuje.** *Začít* na panelu nebo *Pracovat na tomhle úkolu*
+(`Ctrl+Shift+J`, kontextová nabídka) přivede k sušence pět mravenců:
+
+- Každých pět minut, kdy se na úkolu nic neděje, jeden odejde. Když odejdou všichni, práce se
+  zastaví. O sousta se nepřijde.
+- **Rozdělení** úkolu na podúkoly je zdrží o pět minut, podruhé až po něčem hotovém.
+- **Dokončení** úkolu nebo podúkolu přivede zpátky všechny, i když už odešli.
+- Počítá se jen to, co se stane na zpracovávaném úkolu nebo pod ním, a je jedno, jestli
+  z panelu, zaškrtávátkem, novým podúkolem nebo z telefonu. Nový úkol jinde nic nezmění;
+  hotový úkol jinde je sousto, ale mravence nevrátí.
+- *Stop* čas zastaví a *Pokračovat* naváže tam, kde se skončilo (druhý den se začíná nanovo).
+- Při práci panel drží zpracovávaný úkol, i když se vybere něco jiného. Po celém dokončeném
+  úkolu se z panelu pokračuje rovnou dalším.
+
+**Jindy je na panelu úkol, který je právě vybraný.** Když žádný vybraný není, je tam nejvrchnější
+z aktuálního zobrazení (podle filtru, řazení i sbalených větví), ve stromu nejvrchnější list.
+Totéž platí po změně filtru, dokud si uživatel něco nevybere sám.
+
+- *Jiný* vybere další úkol pod ním v zobrazení, za posledním zase nejvrchnější.
+- Úkol s otevřenými podúkoly nabídne *Vzít první kousek*. Vybraná kořenová sekce (`TODO`,
+  `_INBOX`…) znamená první úkol z ní, sama na panel nejde.
+- Po dokončení z panelu se vybere další kousek téhož úkolu; když žádný nezbývá, úkol, ze
+  kterého byl, a po celém úkolu zase nejvrchnější v zobrazení.
+
+Úkol vrácený ještě týž den o sousto přijde (undo, omyl), později ne.
+
+### Špalek
+
+Přísnější: jeden úkol, malé kroky, nic rozdělaného.
 
 1. **Na špalku je vždy jen jeden úkol.** Další tam jde až po dokončení. Vrátit ho
    nedokončený stojí jedno polínko.
 2. **Velké se nejdřív naštípe.** Co nejde stihnout do 15 minut nebo leží déle než dva týdny,
-   to se před položením rozdělí na 2 až 5 kroků – obyčejných podúkolů, které po vypnutí hry
-   zůstanou (a `Ctrl+Z` je smaže). Krok, který se ukáže moc velký, jde *Rozštípnout* dál.
-   Úkol s víc než 5 nedokončenými kroky na špalek nejde, vybere se některý z podúkolů.
+   to se před položením rozdělí na 2 až 5 kroků. Krok, který se ukáže moc velký, jde
+   *Rozštípnout* dál. Úkol s víc než 5 nedokončenými kroky na špalek nejde, vybere se některý
+   z podúkolů.
 3. **Polínka se počítají až za celý úkol.** Hotový krok leží u hranice čárkovaně; s posledním
    krokem se dokončí celý úkol a započítají se všechny (nerozdělený úkol dá jedno). Jedno
-   polínko denně shoří, zásoba tedy říká, na kolik dní vydrží.
+   polínko denně shoří, zásoba tedy říká, na kolik dní vydrží. Vypnutá hra stojí.
 
-Dokončení se pozná **ze stromu**, takže platí i ze zaškrtávátka, z detailu, z telefonu nebo
-přes MCP; `Ctrl+Z` polínka zase vezme. Úkol hotový mimo špalek se nepočítá. Prázdný špalek
-nabízí nejdéle čekající úkol, na kterém se dá pracovat. Vypnutá hra stojí a nic neshoří.
+### Jak je to uložené a jak přidat další hru
 
-Pravidla jsou v [`app/game.py`](app/game.py) (bez Qt, stejně jako `data/Game.kt` na
-Androidu), kresba a dialogy v `app/gamepanel.py`. Stav je v kořeni prostoru v `_game.yaml`:
+Stav je v kořeni prostoru v `_game.yaml`: zapnutý režim a oddíl pro každý režim zvlášť. Oddíly
+režimů, které tahle verze nezná, se při zápisu zachovají.
 
 ```yaml
-_on: true
-_current: 0f4c…         # _id úkolu na špalku ('' = prázdný)
-_stock: 6               # zásoba polínek platná ke dni _day
-_day: '2026-12-26'
-_credited:              # poslední započítané úkoly (kvůli vrácení)
-- _id: 2b7e…
-  _logs: 4
-  _day: '2026-12-26'
+_mode: ants             # zapnutý režim ('' = vypnuto)
+ants:
+  _since: '2026-12-26T18:40:00'   # od kdy se dokončení počítají
+  _total: 12                      # sousta celkem
+  _work:                          # poslední práce (chybí, dokud se nezačalo)
+    _task: 77ab…                  # na čem se pracuje
+    _fresh: '2026-12-26T19:00:00' # kdy byli u sušenky naposledy všichni
+    _mark: '2026-12-26T19:00:00'  # pokrok se počítá od téhle chvíle
+    _hold: ''                     # kdy je zdrželo rozdělení
+    _off: ''                      # kdy se práce zastavila ('' = běží)
+  _crumbs:                        # posledních 100 soust, nejnovější první
+  - {_id: 0f4c…, _title: Zavolat, _at: '2026-12-26T18:52:10'}
+block:
+  _current: ''          # _id úkolu na špalku ('' = prázdný)
+  _stock: 6             # zásoba polínek platná ke dni _day
+  _day: ''              # '' = režim je vypnutý a nic neshoří
+  _credited: []         # poslední započítané úkoly (kvůli vrácení)
 ```
+
+Nový režim = modul v [`app/games`](app/games) (podtřída `GameMode` zapsaná v `MODES`) a modul
+v [`app/gameui`](app/gameui) (`GameController` zapsaný v `CONTROLLERS`) plus popisky jeho
+příkazů v `app/shortcuts.py`. Menu, paleta, nastavení i kontextové nabídky ho ukážou samy. Na
+Androidu je totéž v `data/GameMode.kt` a `ui/games/GameUi.kt` a pravidla se musí chovat stejně.
 
 ## Výkon
 
@@ -469,6 +548,8 @@ výběr a pohled**:
 | `test_palette.py` | příkazová paleta: **žádná akce z menu nechybí**, podúrovně a návrat, hluboké hledání, naposledy použité, řazení/zobrazení/zoom/téma/filtr/priorita/odklad z palety, hledání úkolů (kořen, `u `, *Přejít na úkol*) |
 | `test_mnemonics.py` | podtržítkové zkratky (`&`): přidělení (začátky slov, diakritika naposled, `&&` doslovně), jedinečnost v každém menu lišty, v kontextovém menu stromu i karty a v podnabídce Stav, sdílené akce se stejným písmenem, menu Filtry po přestavbě, paleta bez `&` |
 | `test_startup.py` | start: nedostupný uložený prostor -> varování, volba jiného, jinak výchozí místní bez přepsání cesty; `main.excepthook` -> `crash.log` + dialog |
+| `test_webeditor.py` | editor popisu Milkdown (QtWebEngine): načtení bundlu, most QWebChannel, obsah tam a zpět, hlášení změn, zdrojový režim, téma ze `theme.py`, volba enginu a fallback na Qt (bez QtWebEngine se přeskočí) |
 | `test_settings.py` | nastavení: jedno okno se sekcemi, hledání (sekce, zvýraznění, filtr zkratek, `Enter`/`Esc`), aplikace hodnot přes akce (téma, zoom, karty, odklad, e-mail, údržba), přepínání z palety (odklad, interval e-mailu), otevření sekcí z menu, samostatné dialogy |
-| `test_game.py` | herní mód Špalek: zásoba a její ubývání, kdy štípat, dokončení a undo podle stromu, neúplná synchronizace, průchod `MainWindow` (panel, kroky, rozštípnutí, vrácení, téma, zoom, úzké okno, vypnutí) |
+| `test_ants.py` | herní režim Mravenci: který úkol je na kartě (výběr, nejvrchnější v zobrazení, filtr, sbalené větve), práce a odcházení mravenců (co je pokrok, zdržení, pauza, návrat), počítání soust, undo, dvě zařízení nad jedním souborem, komůrky; `_game.yaml` s více režimy a převod z beta8; průchod `MainWindow` (výběr hry, kousek jako skutečný podúkol, komůrka, mraveniště, nastavení) |
+| `test_game.py` | herní režim Špalek: zásoba a její ubývání, kdy štípat, dokončení a undo podle stromu, neúplná synchronizace, průchod `MainWindow` (panel, kroky, rozštípnutí, vrácení, téma, zoom, úzké okno, vypnutí) |
 | `test_mail_import.py` | e-mail → úkoly: parsování zpráv (RFC 2047, HTML → markdown, přílohy), sekce `_INBOX` (vznik, opětovné použití, `_Inbox`), přílohy s relativní cestou, duplicity podle `_mail_id`, nastavení, průchod `MainWindow` s falešnou schránkou (vlákna, označení jako přečtené, aktivní úkol, chyba, timer, undo) |
