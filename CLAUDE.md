@@ -2,6 +2,11 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## INBOX
+
+Na začátku práce udělej `git pull` a přečti `INBOX.md` – jsou tam věci domluvené nebo udělané v jiných chatech.
+Zpracované záznamy smaž, trvalá rozhodnutí přepiš do README. Na konci udělej commit a push.
+
 ## Co to je
 
 Desktopový hierarchický task manager pro Windows: Python 3 + PySide6 (Qt), PyYAML.
